@@ -1,6 +1,7 @@
 package com.just.AiAutomationTranslater.translatorservice.translation.ai;
 
 import com.just.AiAutomationTranslater.translatorservice.exceptions.TranslationAiException;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.UnrecognizedTermException;
 import com.just.AiAutomationTranslater.translatorservice.translation.dto.AiResponse;
 import com.just.AiAutomationTranslater.translatorservice.translation.dto.TranslateRequest;
 import lombok.RequiredArgsConstructor;
@@ -21,6 +22,8 @@ public class SpringAiTranslationClient implements TranslationAiClient {
     @Value("classpath:/prompts/translate-term.st")
     private Resource promptTemplate;
 
+    private static final String UNRECOGNIZED = "UNRECOGNIZED";
+
     @Override
     @Cacheable(cacheNames = "translations",
             key = "#r.termWord + ':' + #r.sourceLanguage + ':' + #r.targetLanguage")
@@ -38,9 +41,14 @@ public class SpringAiTranslationClient implements TranslationAiClient {
                     || response.getTermDefinitions().isEmpty()) {
                 throw new TranslationAiException("AI returned an empty or invalid response");
             }
+
+            if (response.getTermDefinitions().stream()
+                    .anyMatch(d -> d != null && UNRECOGNIZED.equalsIgnoreCase(d.trim()))) {
+                throw new UnrecognizedTermException("The term could not be recognized");
+            }
             return response;
 
-        } catch (TranslationAiException e) {
+        } catch (TranslationAiException | UnrecognizedTermException e) {
             throw e;
         } catch (Exception e) {
             log.error("AI translation failed ({} -> {})",

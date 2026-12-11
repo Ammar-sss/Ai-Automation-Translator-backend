@@ -4,6 +4,7 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.entity.Refresh
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
@@ -20,4 +21,18 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long
     @Modifying
     @Query("delete from RefreshToken t where t.expiryDate < :expiryDate")
     int deleteByExpiryDateBefore(Instant expiryDate);
+
+    @Modifying
+    @Query("""
+        update RefreshToken t
+           set t.revoked = true, t.revokedDate = :now, t.replacedByToken = :replacedBy
+         where t.token = :token and t.revoked = false
+        """)
+    int revokeIfActive(@Param("token") String token,
+                       @Param("now") Instant now,
+                       @Param("replacedBy") String replacedBy);
+
+    @Modifying
+    @Query("delete from RefreshToken t where t.userEmail = :email")
+    void deleteByUserEmail(@Param("email") String email);
 }

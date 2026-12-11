@@ -12,6 +12,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.jspecify.annotations.NonNull;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -45,10 +46,40 @@ public class RateLimitFilter extends OncePerRequestFilter {
             .maximumSize(10_000)
             .build();
 
+    private final Cache<String, Bucket> translateDailyCache = Caffeine.newBuilder()
+            .expireAfterAccess(Duration.ofHours(25))
+            .maximumSize(10_000)
+            .build();
+
+    private final Cache<String, Bucket> ttsDailyCache = Caffeine.newBuilder()
+            .expireAfterAccess(Duration.ofHours(25))
+            .maximumSize(10_000)
+            .build();
+
+    private final Cache<String, Bucket> registerDailyCache = Caffeine.newBuilder()
+            .expireAfterAccess(Duration.ofHours(25))
+            .maximumSize(10_000)
+            .build();
+
+    private final int registerIpDaily;
+    private final int translateUserDaily;
+    private final int ttsUserDaily;
+    private final Bucket translateGlobalDaily;
+    private final Bucket ttsGlobalDaily;
 
 
-    public RateLimitFilter(ObjectMapper objectMapper) {
+    public RateLimitFilter(ObjectMapper objectMapper,
+                           @Value("${app.quota.translate-per-user-daily:300}") int translateUserDaily,
+                           @Value("${app.quota.tts-per-user-daily:100}") int ttsUserDaily,
+                           @Value("${app.quota.translate-global-daily:5000}") int translateGlobalDaily,
+                           @Value("${app.quota.tts-global-daily:2000}") int ttsGlobalDaily,
+                           @Value("${app.quota.register-per-ip-daily:20}") int registerIpDaily) {
+        this.registerIpDaily = registerIpDaily;
         this.objectMapper = objectMapper;
+        this.translateUserDaily = translateUserDaily;
+        this.ttsUserDaily = ttsUserDaily;
+        this.translateGlobalDaily = createDailyBucket(translateGlobalDaily);
+        this.ttsGlobalDaily = createDailyBucket(ttsGlobalDaily);
     }
 
     @Override
@@ -56,34 +87,36 @@ public class RateLimitFilter extends OncePerRequestFilter {
                                     @NonNull HttpServletResponse response,
                                     @NonNull FilterChain filterChain) throws ServletException, IOException {
 
-        String path = request.getRequestURI();
+        String path = request.getServletPath(); // decoded, same as AuthFilter
         Bucket bucket = resolveBucket(request, path);
 
-        // If the endpoint isn't one of the rate-limited routes, continue normally
         if (bucket == null) {
             filterChain.doFilter(request, response);
             return;
         }
 
-        // tryConsumeAndReturnRemaining gives us exact nanoseconds until next token refill
         ConsumptionProbe probe = bucket.tryConsumeAndReturnRemaining(1);
-
-        if (probe.isConsumed()) {
-            response.setHeader("X-Rate-Limit-Remaining", String.valueOf(probe.getRemainingTokens()));
-            filterChain.doFilter(request, response);
-        } else {
-            long waitForRefillSeconds = Math.max(1, TimeUnit.NANOSECONDS.toSeconds(probe.getNanosToWaitForRefill()));
-
-            response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
-            response.setHeader("Retry-After", String.valueOf(waitForRefillSeconds));
-            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-
-            // Matches your AuthFilter JSON response pattern
-            objectMapper.writeValue(
-                    response.getWriter(),
-                    Response.message(429, "Too many requests. Please try again later.")
-            );
+        if (!probe.isConsumed()) {
+            reject(response, probe, "Too many requests. Please try again later.");
+            return;
         }
+
+        ConsumptionProbe daily = consumeDaily(request, path);
+        if (daily != null && !daily.isConsumed()) {
+            reject(response, daily, "Daily limit reached. Please try again tomorrow.");
+            return;
+        }
+
+        response.setHeader("X-Rate-Limit-Remaining", String.valueOf(probe.getRemainingTokens()));
+        filterChain.doFilter(request, response);
+    }
+
+    private void reject(HttpServletResponse response, ConsumptionProbe probe, String message) throws IOException {
+        long waitSeconds = Math.max(1, TimeUnit.NANOSECONDS.toSeconds(probe.getNanosToWaitForRefill()));
+        response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
+        response.setHeader("Retry-After", String.valueOf(waitSeconds));
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        objectMapper.writeValue(response.getWriter(), Response.message(429, message));
     }
 
     private Bucket resolveBucket(HttpServletRequest request, String path) {
@@ -97,13 +130,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
             return authCache.get(key, _ -> createBucket(10, Duration.ofMinutes(1)));
         }
 
-// 2. Translate: per user
+        // 2. Translate: per user
         if (path.equals("/api/v1/translate")) {
             String key = getRateLimitUserKey(request);
             return translateCache.get(key, _ -> createBucket(20, Duration.ofMinutes(1)));
         }
 
-// 3. TTS: per user
+        // 3. TTS: per user
         if (path.startsWith("/api/v1/tts/") || path.equals("/api/v1/tts")) {
             String key = getRateLimitUserKey(request);
             return ttsCache.get(key, _ -> createBucket(10, Duration.ofMinutes(1)));
@@ -134,5 +167,40 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     private String getClientIp(HttpServletRequest request) {
         return request.getRemoteAddr();
+    }
+
+    // Returns null if the path has no daily quota. Per-user is checked first, so a
+    // blocked user does not use up the global budget.
+    private ConsumptionProbe consumeDaily(HttpServletRequest request, String path) {
+        if (path.equals("/api/v1/auth/register")) {
+            return registerDailyCache
+                    .get(getClientIp(request), _ -> createDailyBucket(registerIpDaily))
+                    .tryConsumeAndReturnRemaining(1);
+        }
+        boolean translate = path.equals("/api/v1/translate");
+        boolean tts = path.equals("/api/v1/tts") || path.startsWith("/api/v1/tts/");
+        if (!translate && !tts) {
+            return null;
+        }
+
+        String user = getRateLimitUserKey(request);
+        Bucket perUser = translate
+                ? translateDailyCache.get(user, _ -> createDailyBucket(translateUserDaily))
+                : ttsDailyCache.get(user, _ -> createDailyBucket(ttsUserDaily));
+
+        ConsumptionProbe probe = perUser.tryConsumeAndReturnRemaining(1);
+        if (!probe.isConsumed()) {
+            return probe;
+        }
+        return (translate ? translateGlobalDaily : ttsGlobalDaily).tryConsumeAndReturnRemaining(1);
+    }
+
+    private Bucket createDailyBucket(int capacity) {
+        return Bucket.builder()
+                .addLimit(Bandwidth.builder()
+                        .capacity(capacity)
+                        .refillIntervally(capacity, Duration.ofDays(1))
+                        .build())
+                .build();
     }
 }

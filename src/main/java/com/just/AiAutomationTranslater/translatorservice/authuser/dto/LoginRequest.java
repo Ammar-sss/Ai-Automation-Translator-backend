@@ -1,5 +1,6 @@
 package com.just.AiAutomationTranslater.translatorservice.authuser.dto;
 
+import com.just.AiAutomationTranslater.translatorservice.common.validation.MaxUtf8Bytes;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -14,7 +15,7 @@ public class LoginRequest {
     private String email;
 
     @NotBlank(message = "Password must not be blank")
-    @Size(max = 72, message = "Password must not exceed 72 characters")
+    @MaxUtf8Bytes(value = 72, message = "Password is too long (max 72 bytes; non-Latin characters use 2 or more bytes each)")
     @ToString.Exclude
-    private String password;
+    private String password;;
 }

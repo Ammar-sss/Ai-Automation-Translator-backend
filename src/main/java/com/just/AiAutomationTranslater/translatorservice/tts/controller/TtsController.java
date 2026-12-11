@@ -6,6 +6,7 @@ import com.just.AiAutomationTranslater.translatorservice.tts.service.TtsService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
@@ -36,7 +37,7 @@ public class TtsController {
     public ResponseEntity<byte[]> stream(
             @RequestParam @NotBlank @Size(max = 1000) String text,
             @RequestParam @NotNull Language language,
-            @RequestParam(required = false) @Size(max = 64) String voiceId) {
+            @RequestParam(required = false) @Pattern(regexp = "[A-Za-z0-9]{1,64}", message = "Invalid voice id") String voiceId) {
 
         TtsRequest request = new TtsRequest();
         request.setText(text);

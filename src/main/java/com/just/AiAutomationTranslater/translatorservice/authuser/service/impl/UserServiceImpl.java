@@ -3,6 +3,7 @@ package com.just.AiAutomationTranslater.translatorservice.authuser.service.impl;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.UpdateUserProfile;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.UserDTO;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.security.AuthUser;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.UserService;
@@ -18,6 +19,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Locale;
+
 
 @Service
 @RequiredArgsConstructor
@@ -26,6 +29,7 @@ public class UserServiceImpl implements UserService {
 
     private final UserRepository userRepository;
     private final ModelMapper modelMapper;
+    private final RefreshTokenRepository refreshTokenRepository;
 
     @Override
     public User getCurrentUser() {
@@ -66,8 +70,7 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public UserDTO getUserByEmail(String email) {
-
-        User user = userRepository.findByEmail(email)
+        User user = userRepository.findByEmail(normalize(email))
                 .orElseThrow(() -> new NotFoundException("User not found"));
 
         return modelMapper.map(user, UserDTO.class);
@@ -76,13 +79,12 @@ public class UserServiceImpl implements UserService {
     @Override
     @Transactional
     public UserDTO updateProfile(UpdateUserProfile updateUserProfile) {
-        User user = getCurrentUser();
+        Long userId = getCurrentUser().getId();
 
-        if(!updateUserProfile.getUsername().isBlank()) {
-            user.setUsername(updateUserProfile.getUsername());
-        }
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new NotFoundException("User not found"));
 
-        userRepository.save(user);
+        user.setUsername(updateUserProfile.getUsername().trim());
 
         return modelMapper.map(user, UserDTO.class);
     }
@@ -90,20 +92,19 @@ public class UserServiceImpl implements UserService {
     @Override
     @Transactional
     public void deleteUserByID(long id) {
-
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException("User not found"));
 
-        userRepository.delete(user);
+        deleteAccount(user);
     }
 
     @Override
     @Transactional
     public void deleteUserByEmail(String email) {
-        User user = userRepository.findByEmail(email)
+        User user = userRepository.findByEmail(normalize(email))
                 .orElseThrow(() -> new NotFoundException("User not found"));
 
-        userRepository.delete(user);
+        deleteAccount(user);
     }
 
     @Override
@@ -134,15 +135,24 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public void deActivateUserByEmail(String email) {
-        User user = userRepository.findByEmail(email)
+        User user = userRepository.findByEmail(normalize(email))
                 .orElseThrow(() -> new NotFoundException("User not found"));
 
-        if (!user.isEnabled()){
+        if (!user.isEnabled()) {
             throw new ConflictException("User already deActivate");
         }
 
         user.setEnabled(false);
         userRepository.save(user);
+    }
+
+    private void deleteAccount(User user) {
+        refreshTokenRepository.deleteByUserEmail(user.getEmail());
+        userRepository.deleteUserById(user.getId());
+    }
+
+    private static String normalize(String email) {
+        return email == null ? null : email.trim().toLowerCase(Locale.ROOT);
     }
 
 }

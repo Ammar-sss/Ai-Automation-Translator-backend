@@ -26,7 +26,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -43,6 +45,8 @@ public class AuthServiceImpl implements AuthService {
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     private static final long RESEND_COOLDOWN_SECONDS = 60;
+    private static final int MAX_FAILED_ATTEMPTS = 5;
+    private static final Duration LOCK_DURATION = Duration.ofMinutes(15);
 
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
@@ -51,6 +55,7 @@ public class AuthServiceImpl implements AuthService {
     private final PasswordEncoder passwordEncoder;
     private final ModelMapper modelMapper;
     private final ApplicationEventPublisher eventPublisher;
+    private final TransactionTemplate transactionTemplate;
 
     @Value("${app.verification.code-expiration-minutes:3}")
     private long codeExpirationMinutes;
@@ -125,7 +130,7 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
-    @Transactional(noRollbackFor = UnauthorizedAccessException.class)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public LoginResponse login(LoginRequest loginRequest) {
         Instant now = Instant.now();
 
@@ -145,6 +150,7 @@ public class AuthServiceImpl implements AuthService {
 
         // Expired lock: reset
         if (user.getLockUntil() != null && !user.getLockUntil().isAfter(now)) {
+            userRepository.resetExpiredLock(user.getId(), now);
             user.setLockUntil(null);
             user.setFailedAttempts(0);
         }
@@ -158,12 +164,8 @@ public class AuthServiceImpl implements AuthService {
         }
 
         if (!passwordOk) {
-            user.setFailedAttempts(user.getFailedAttempts() + 1);
-            user.setLastLoginAttempt(now);
-            if (user.getFailedAttempts() >= 5) {
-                user.setLockUntil(now.plus(Duration.ofMinutes(15)));
-            }
-            userRepository.save(user);
+            userRepository.incrementFailedAttempts(user.getId(), now);
+            userRepository.lockIfTooManyAttempts(user.getId(), MAX_FAILED_ATTEMPTS, now.plus(LOCK_DURATION));
             throw new UnauthorizedAccessException(INVALID_CREDENTIALS);
         }
 
@@ -188,58 +190,11 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public UserDTO register(RegisterRequest registerRequest) {
-        String normalizedEmail = registerRequest.getEmail() != null
-                ? registerRequest.getEmail().trim().toLowerCase(Locale.ROOT)
-                : null;
-
         validatePasswordStrength(registerRequest.getPassword());
-
-        Optional<User> existing = userRepository.findByEmail(normalizedEmail);
-        if (existing.isPresent()) {
-            User user = existing.get();
-
-            if (user.isEmailVerified()) {
-                throw new ConflictException("Email already exists");
-            }
-
-            if (isDailyCapReached(user)) {
-                // Cap reached: change nothing, send nothing. Overwriting credentials while an
-                // older code is still valid would let that code bind the new credentials.
-                return modelMapper.map(user, UserDTO.class);
-            }
-
-            // Unverified = ownership never proven. Latest registration wins, so a
-            // squatter's credentials can't survive the real owner signing up.
-            user.setUsername(registerRequest.getUsername());
-            user.setPassword(passwordEncoder.encode(registerRequest.getPassword()));
-            user.setFailedAttempts(0);
-            user.setLockUntil(null);
-            userRepository.save(user);
-
-            refreshTokenRepository.revokeAllByUserEmail(user.getEmail()); // defense in depth
-            issueVerificationCode(user); // deletes the old unused code, sends a new one
-
-            return modelMapper.map(user, UserDTO.class);
-        }
-
-        Role role = roleRepository.findByRoleName("USER")
-                .orElseThrow(() -> new NotFoundException("Default role User not found"));
-
-        User newUser = User.builder()
-                .username(registerRequest.getUsername())
-                .email(normalizedEmail)
-                .password(passwordEncoder.encode(registerRequest.getPassword()))
-                .roles(new HashSet<>(Set.of(role)))
-                .failedAttempts(0)
-                .lockUntil(null)
-                .lastLoginAttempt(null)
-                .build();
-
-        userRepository.save(newUser);
-        issueVerificationCode(newUser);
-
-        return modelMapper.map(newUser, UserDTO.class);
+        String encodedPassword = passwordEncoder.encode(registerRequest.getPassword()); // slow, no connection held
+        return transactionTemplate.execute(_ -> registerInTransaction(registerRequest, encodedPassword));
     }
 
     @Override
@@ -278,13 +233,15 @@ public class AuthServiceImpl implements AuthService {
                 throw new UnauthorizedAccessException("Account is disabled");
             }
 
-            // 5. Rotate token
-            storedToken.setRevoked(true);
-            storedToken.setRevokedDate(java.time.Instant.now());
+            // 5. Rotate token: only one concurrent request can flip revoked false -> true
             String newRefreshToken = jwtService.generateRefreshToken(user.getEmail());
             String hashedNewRefreshToken = TokenHasher.sha256(newRefreshToken);
-            storedToken.setReplacedByToken(hashedNewRefreshToken);
-            refreshTokenRepository.save(storedToken);
+
+            if (refreshTokenRepository.revokeIfActive(hashedToken, Instant.now(), hashedNewRefreshToken) == 0) {
+                // Someone else used this token a moment ago: treat it like reuse
+                refreshTokenRepository.revokeAllByUserEmail(storedToken.getUserEmail());
+                throw new UnauthorizedAccessException("Revoked token reused. Session terminated.");
+            }
 
             String newAccessToken = jwtService.generateAccessToken(user.getEmail());
             return buildRefreshTokenAndLoginResponse(hashedNewRefreshToken, user, newRefreshToken, newAccessToken);
@@ -411,5 +368,57 @@ public class AuthServiceImpl implements AuthService {
         verificationTokenRepository.save(verificationToken);
 
         eventPublisher.publishEvent(new VerificationEmailEvent(user.getEmail(), user.getUsername(), code));
+    }
+
+    private UserDTO registerInTransaction(RegisterRequest registerRequest, String encodedPassword) {
+        String normalizedEmail = registerRequest.getEmail() != null
+                ? registerRequest.getEmail().trim().toLowerCase(Locale.ROOT)
+                : null;
+
+        Optional<User> existing = userRepository.findByEmail(normalizedEmail);
+        if (existing.isPresent()) {
+            User user = existing.get();
+
+            if (user.isEmailVerified()) {
+                throw new ConflictException("Email already exists");
+            }
+
+            if (isDailyCapReached(user)) {
+                // Cap reached: change nothing, send nothing. Overwriting credentials while an
+                // older code is still valid would let that code bind the new credentials.
+                return modelMapper.map(user, UserDTO.class);
+            }
+
+            // Unverified = ownership never proven. Latest registration wins, so a
+            // squatter's credentials can't survive the real owner signing up.
+            user.setUsername(registerRequest.getUsername());
+            user.setPassword(encodedPassword);
+            user.setFailedAttempts(0);
+            user.setLockUntil(null);
+            userRepository.save(user);
+
+            refreshTokenRepository.revokeAllByUserEmail(user.getEmail()); // defense in depth
+            issueVerificationCode(user); // deletes the old unused code, sends a new one
+
+            return modelMapper.map(user, UserDTO.class);
+        }
+
+        Role role = roleRepository.findByRoleName("USER")
+                .orElseThrow(() -> new NotFoundException("Default role User not found"));
+
+        User newUser = User.builder()
+                .username(registerRequest.getUsername())
+                .email(normalizedEmail)
+                .password(encodedPassword)
+                .roles(new HashSet<>(Set.of(role)))
+                .failedAttempts(0)
+                .lockUntil(null)
+                .lastLoginAttempt(null)
+                .build();
+
+        userRepository.save(newUser);
+        issueVerificationCode(newUser);
+
+        return modelMapper.map(newUser, UserDTO.class);
     }
 }
