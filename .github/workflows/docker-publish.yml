@@ -1,7 +1,9 @@
 name: Publish Docker image
 
 on:
-  push:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
     branches: [main]
 
 permissions:
@@ -9,11 +11,20 @@ permissions:
   packages: write
   security-events: write
 
+concurrency:
+  group: docker-publish
+  cancel-in-progress: false
+
 jobs:
   publish:
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' }}
     runs-on: ubuntu-latest
+    env:
+      RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
 
       - uses: docker/setup-buildx-action@v3
 
@@ -28,7 +39,7 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=sha
+            type=raw,value=sha-${{ github.event.workflow_run.head_sha }}
             type=raw,value=latest
 
       # Build into the local daemon only: nothing reaches the registry until
@@ -83,11 +94,24 @@ jobs:
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: trivy.sarif
+          sha: ${{ github.event.workflow_run.head_sha }}
+          ref: refs/heads/main
+
+      - name: Skip if a newer commit exists on main
+        id: fresh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tip=$(gh api "repos/${{ github.repository }}/commits/main" --jq .sha)
+          if [ "$tip" != "${{ github.event.workflow_run.head_sha }}" ]; then
+            echo "Superseded by $tip; skipping."
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Push image
+        if: steps.fresh.outputs.stale != 'true'
         run: printf '%s\n' "${{ steps.meta.outputs.tags }}" | xargs -n1 docker push
         
       - name: Trigger Production Deployment
-        if: ${{ secrets.RENDER_DEPLOY_HOOK_URL != '' }}
-        run: |
-         curl -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
+        if: ${{ env.RENDER_DEPLOY_HOOK_URL != '' && steps.fresh.outputs.stale != 'true' }}
+        run: curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"

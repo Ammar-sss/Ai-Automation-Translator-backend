@@ -4,6 +4,7 @@ import com.just.AiAutomationTranslater.translatorservice.exceptions.TtsException
 import com.just.AiAutomationTranslater.translatorservice.tts.dto.ElevenLabsPayload;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -42,6 +43,7 @@ public class ElevenLabsClient implements TtsAiClient {
     }
 
     @Override
+    @Cacheable(cacheNames = "tts", key = "#voiceId + ':' + #text")
     public byte[] synthesize(String text, String voiceId) {
         ElevenLabsPayload payload = ElevenLabsPayload.builder()
                 .text(text)

@@ -31,15 +31,14 @@ public class VocabularyServiceImpl implements  VocabularyService {
 
 
     @Override
+    @Transactional(readOnly = true)
     public TermDTO getTermById(Long id) {
         User user = userService.getCurrentUser();
 
-        Term term = termRepository.findByIdAndUserId(id,user.getId())
+        Term term = termRepository.findByIdAndUserId(id, user.getId())
                 .orElseThrow(() -> new NotFoundException("Term not found"));
 
         return modelMapper.map(term, TermDTO.class);
-
-
     }
 
     @Override
