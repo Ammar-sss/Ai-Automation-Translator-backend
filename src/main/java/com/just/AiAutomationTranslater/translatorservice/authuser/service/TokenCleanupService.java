@@ -8,6 +8,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.Instant;
 
 /**
@@ -31,7 +32,9 @@ public class TokenCleanupService {
     public void deleteExpiredTokens() {
         Instant now = Instant.now();
         long deletedRefreshCount = refreshTokenRepository.deleteByExpiryDateBefore(now);
-        long deletedVerificationCount = verificationTokenRepository.deleteOlderThan(now);
+        // TokenCleanupService
+        long deletedVerificationCount =
+                verificationTokenRepository.deleteOlderThan(now.minus(Duration.ofHours(25)));
         if (deletedRefreshCount > 0 || deletedVerificationCount > 0) {
             log.info("Cleaned up {} expired refresh tokens and {} expired/used verification tokens",
                     deletedRefreshCount, deletedVerificationCount);

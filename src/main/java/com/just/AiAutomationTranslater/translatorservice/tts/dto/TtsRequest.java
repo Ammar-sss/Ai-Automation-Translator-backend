@@ -10,7 +10,7 @@ import lombok.Data;
 @Data
 public class TtsRequest {
     @NotBlank(message = "Text is required")
-    @Size(max = 1000, message = "Text exceeds maximum character limit")
+    @Size(max = 300, message = "Text exceeds maximum character limit")
     private String text;
 
     @NotNull(message = "Language is required")
