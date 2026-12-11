@@ -1,0 +1,136 @@
+package com.just.AiAutomationTranslater.translatorservice.translation.controller;
+
+import com.just.AiAutomationTranslater.translatorservice.exceptions.GlobalExceptionsHandler;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.TranslationAiException;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.UnrecognizedTermException;
+import com.just.AiAutomationTranslater.translatorservice.translation.dto.AiResponse;
+import com.just.AiAutomationTranslater.translatorservice.translation.service.TranslationService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
+
+import java.util.Set;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@ExtendWith(MockitoExtension.class)
+class TranslateControllerTest {
+
+    @Mock
+    private TranslationService translationService;
+
+    @InjectMocks
+    private TranslateController translateController;
+
+    private MockMvc mockMvc;
+    private LocalValidatorFactoryBean validator;
+
+    @BeforeEach
+    void setUp() {
+        validator = new LocalValidatorFactoryBean();
+        validator.afterPropertiesSet();
+        mockMvc = MockMvcBuilders.standaloneSetup(translateController)
+                .setValidator(validator)
+                .setControllerAdvice(new GlobalExceptionsHandler())
+                .build();
+    }
+
+    @AfterEach
+    void tearDown() {
+        validator.close();
+    }
+
+    @Test
+    void translate_whenRequestIsValidReturnsTranslationEnvelope() throws Exception {
+        AiResponse response = AiResponse.builder()
+                .termWord("hello")
+                .termDefinitions(Set.of("bonjour"))
+                .exampleSentence("Hello")
+                .exampleDefinition("Bonjour")
+                .build();
+        given(translationService.translate(any())).willReturn(response);
+
+        mockMvc.perform(post("/api/v1/translate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"termWord":"hello","sourceLanguage":"ENGLISH","targetLanguage":"FRENCH"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.statusCode").value(200))
+                .andExpect(jsonPath("$.message").value("Translation successful"))
+                .andExpect(jsonPath("$.data.termWord").value("hello"))
+                .andExpect(jsonPath("$.data.termDefinitions[0]").value("bonjour"));
+
+        verify(translationService).translate(any());
+    }
+
+    @Test
+    void translate_whenRequestIsInvalidReturnsBadRequestWithoutCallingService() throws Exception {
+        mockMvc.perform(post("/api/v1/translate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"termWord":" ","sourceLanguage":"ENGLISH"}
+                                """))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(translationService);
+    }
+
+    @Test
+    void translate_whenTermExceedsMaximumLengthReturnsBadRequest() throws Exception {
+        String oversizedTerm = "a".repeat(256);
+
+        mockMvc.perform(post("/api/v1/translate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"termWord":"%s","sourceLanguage":"ENGLISH","targetLanguage":"FRENCH"}
+                                """.formatted(oversizedTerm)))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(translationService);
+    }
+
+    @Test
+    void translate_whenAiProviderFailsReturnsBadGateway() throws Exception {
+        given(translationService.translate(any()))
+                .willThrow(new TranslationAiException("Translation temporarily unavailable"));
+
+        mockMvc.perform(post("/api/v1/translate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"termWord":"hello","sourceLanguage":"ENGLISH","targetLanguage":"FRENCH"}
+                                """))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.statusCode").value(502))
+                .andExpect(jsonPath("$.message").value("Translation temporarily unavailable"));
+    }
+
+    @Test
+    void translate_whenTermIsUnrecognizedReturnsUnprocessableContent() throws Exception {
+        given(translationService.translate(any()))
+                .willThrow(new UnrecognizedTermException("The term could not be recognized"));
+
+        mockMvc.perform(post("/api/v1/translate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"termWord":"hello","sourceLanguage":"ENGLISH","targetLanguage":"FRENCH"}
+                                """))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.statusCode").value(422))
+                .andExpect(jsonPath("$.message").value("The term could not be recognized"));
+    }
+}

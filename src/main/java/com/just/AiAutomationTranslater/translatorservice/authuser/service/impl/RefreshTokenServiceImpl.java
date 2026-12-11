@@ -1,0 +1,133 @@
+package com.just.AiAutomationTranslater.translatorservice.authuser.service.impl;
+
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.LoginResponse;
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.UserDTO;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.RefreshToken;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.service.RefreshTokenService;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
+import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
+import com.just.AiAutomationTranslater.translatorservice.security.JwtService;
+import com.just.AiAutomationTranslater.translatorservice.security.TokenHasher;
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.modelmapper.ModelMapper;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.util.List;
+
+@Service
+@RequiredArgsConstructor
+@Slf4j
+@Transactional
+public class RefreshTokenServiceImpl implements RefreshTokenService {
+
+    private final RefreshTokenRepository refreshTokenRepository;
+    private final UserRepository userRepository;
+    private final JwtService jwtService;
+    private final ModelMapper modelMapper;
+
+    @Override
+    public LoginResponse createSession(User user) {
+        String accessToken = jwtService.generateAccessToken(user.getEmail());
+        String refreshToken = jwtService.generateRefreshToken(user.getEmail());
+        String hashedRefreshToken = TokenHasher.sha256(refreshToken);
+        return buildLoginResponse(hashedRefreshToken, user, refreshToken, accessToken);
+    }
+
+    @Override
+    @Transactional(noRollbackFor = UnauthorizedAccessException.class)
+    public LoginResponse refreshToken(String refreshToken) {
+        try {
+            Claims claims = jwtService.parseRefreshClaims(refreshToken);
+            String emailFromToken = claims.getSubject();
+            String hashedToken = TokenHasher.sha256(refreshToken);
+
+            RefreshToken storedToken = refreshTokenRepository.findByToken(hashedToken)
+                    .orElseThrow(() -> new UnauthorizedAccessException("Invalid refresh token"));
+
+            if (!storedToken.getUserEmail().equalsIgnoreCase(emailFromToken)) {
+                throw new UnauthorizedAccessException("Token subject mismatch");
+            }
+
+            if (storedToken.isRevoked()) {
+                boolean justRotated = storedToken.getReplacedByToken() != null
+                        && storedToken.getRevokedDate() != null
+                        && storedToken.getRevokedDate().isAfter(Instant.now().minusSeconds(10));
+                if (!justRotated) {
+                    refreshTokenRepository.revokeAllByUserEmail(storedToken.getUserEmail());
+                }
+                throw new UnauthorizedAccessException("Revoked token reused. Session terminated.");
+            }
+
+            if (storedToken.isExpired()) {
+                throw new UnauthorizedAccessException("Expired refresh token");
+            }
+
+            User user = userRepository.findByEmail(storedToken.getUserEmail())
+                    .orElseThrow(() -> new UnauthorizedAccessException("User not found"));
+
+            if (!user.isEnabled()) {
+                throw new UnauthorizedAccessException("Account is disabled");
+            }
+
+            String newRefreshToken = jwtService.generateRefreshToken(user.getEmail());
+            String hashedNewRefreshToken = TokenHasher.sha256(newRefreshToken);
+
+            if (refreshTokenRepository.revokeIfActive(
+                    hashedToken, Instant.now(), hashedNewRefreshToken) == 0) {
+                refreshTokenRepository.revokeAllByUserEmail(storedToken.getUserEmail());
+                throw new UnauthorizedAccessException("Revoked token reused. Session terminated.");
+            }
+
+            String newAccessToken = jwtService.generateAccessToken(user.getEmail());
+            return buildLoginResponse(hashedNewRefreshToken, user, newRefreshToken, newAccessToken);
+        } catch (JwtException | IllegalArgumentException e) {
+            log.warn("Malformed or expired refresh JWT: {}", e.getMessage());
+            throw new UnauthorizedAccessException("Invalid or expired refresh token");
+        }
+    }
+
+    @Override
+    public void logout(String refreshToken) {
+        String hashedToken = TokenHasher.sha256(refreshToken);
+        RefreshToken storedToken = refreshTokenRepository.findByToken(hashedToken)
+                .orElseThrow(() -> new UnauthorizedAccessException("Invalid refresh token"));
+
+        storedToken.setRevoked(true);
+        storedToken.setRevokedDate(Instant.now());
+        refreshTokenRepository.save(storedToken);
+    }
+
+    private LoginResponse buildLoginResponse(
+            String hashedRefreshToken,
+            User user,
+            String refreshToken,
+            String accessToken) {
+        RefreshToken storedToken = RefreshToken.builder()
+                .token(hashedRefreshToken)
+                .userEmail(user.getEmail())
+                .expiryDate(Instant.now().plusSeconds(jwtService.getRefreshTokenExpirationSeconds()))
+                .build();
+        refreshTokenRepository.save(storedToken);
+
+        List<String> roles = user.getRoles().stream()
+                .map(Role::getRoleName)
+                .toList();
+
+        LoginResponse response = new LoginResponse();
+        response.setToken(accessToken);
+        response.setRefreshToken(refreshToken);
+        response.setExpiresIn(jwtService.getAccessTokenExpirationSeconds());
+        response.setRefreshExpiresIn(jwtService.getRefreshTokenExpirationSeconds());
+        response.setUser(modelMapper.map(user, UserDTO.class));
+        response.setRoles(roles);
+        return response;
+    }
+}

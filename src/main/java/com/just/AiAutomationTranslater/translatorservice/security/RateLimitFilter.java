@@ -1,17 +1,15 @@
 package com.just.AiAutomationTranslater.translatorservice.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
+import com.just.AiAutomationTranslater.translatorservice.authuser.security.AuthUser;
 import com.just.AiAutomationTranslater.translatorservice.res.Response;
-import io.github.bucket4j.Bandwidth;
-import io.github.bucket4j.Bucket;
-import io.github.bucket4j.ConsumptionProbe;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.jspecify.annotations.NonNull;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -23,185 +21,177 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.time.Duration;
-import java.util.concurrent.TimeUnit;
 
 @Component
 public class RateLimitFilter extends OncePerRequestFilter {
 
+    private static final Logger log = LoggerFactory.getLogger(RateLimitFilter.class);
+    private static final String KEY_PREFIX = "translatorservice:ratelimit:";
+
     private final ObjectMapper objectMapper;
-
-    // Separate Caffeine caches per tier (expireAfterAccess cleans up idle buckets after 2x window)
-    private final Cache<String, Bucket> authCache = Caffeine.newBuilder()
-            .expireAfterAccess(Duration.ofMinutes(2))
-            .maximumSize(10_000)
-            .build();
-
-    private final Cache<String, Bucket> translateCache = Caffeine.newBuilder()
-            .expireAfterAccess(Duration.ofMinutes(2))
-            .maximumSize(10_000)
-            .build();
-
-    private final Cache<String, Bucket> ttsCache = Caffeine.newBuilder()
-            .expireAfterAccess(Duration.ofMinutes(2))
-            .maximumSize(10_000)
-            .build();
-
-    private final Cache<String, Bucket> translateDailyCache = Caffeine.newBuilder()
-            .expireAfterAccess(Duration.ofHours(25))
-            .maximumSize(10_000)
-            .build();
-
-    private final Cache<String, Bucket> ttsDailyCache = Caffeine.newBuilder()
-            .expireAfterAccess(Duration.ofHours(25))
-            .maximumSize(10_000)
-            .build();
-
-    private final Cache<String, Bucket> registerDailyCache = Caffeine.newBuilder()
-            .expireAfterAccess(Duration.ofHours(25))
-            .maximumSize(10_000)
-            .build();
-
+    private final RedisRateLimiter redisRateLimiter;
     private final int registerIpDaily;
     private final int translateUserDaily;
     private final int ttsUserDaily;
-    private final Bucket translateGlobalDaily;
-    private final Bucket ttsGlobalDaily;
+    private final int translateGlobalDaily;
+    private final int ttsGlobalDaily;
 
-
-    public RateLimitFilter(ObjectMapper objectMapper,
-                           @Value("${app.quota.translate-per-user-daily:300}") int translateUserDaily,
-                           @Value("${app.quota.tts-per-user-daily:100}") int ttsUserDaily,
-                           @Value("${app.quota.translate-global-daily:5000}") int translateGlobalDaily,
-                           @Value("${app.quota.tts-global-daily:2000}") int ttsGlobalDaily,
-                           @Value("${app.quota.register-per-ip-daily:20}") int registerIpDaily) {
-        this.registerIpDaily = registerIpDaily;
+    public RateLimitFilter(
+            ObjectMapper objectMapper,
+            RedisRateLimiter redisRateLimiter,
+            @Value("${app.quota.translate-per-user-daily:300}") int translateUserDaily,
+            @Value("${app.quota.tts-per-user-daily:100}") int ttsUserDaily,
+            @Value("${app.quota.translate-global-daily:5000}") int translateGlobalDaily,
+            @Value("${app.quota.tts-global-daily:2000}") int ttsGlobalDaily,
+            @Value("${app.quota.register-per-ip-daily:20}") int registerIpDaily) {
         this.objectMapper = objectMapper;
+        this.redisRateLimiter = redisRateLimiter;
         this.translateUserDaily = translateUserDaily;
         this.ttsUserDaily = ttsUserDaily;
-        this.translateGlobalDaily = createDailyBucket(translateGlobalDaily);
-        this.ttsGlobalDaily = createDailyBucket(ttsGlobalDaily);
+        this.translateGlobalDaily = translateGlobalDaily;
+        this.ttsGlobalDaily = ttsGlobalDaily;
+        this.registerIpDaily = registerIpDaily;
     }
 
     @Override
-    protected void doFilterInternal(HttpServletRequest request,
-                                    @NonNull HttpServletResponse response,
-                                    @NonNull FilterChain filterChain) throws ServletException, IOException {
+    protected void doFilterInternal(
+            HttpServletRequest request,
+            @NonNull HttpServletResponse response,
+            @NonNull FilterChain filterChain) throws ServletException, IOException {
 
-        String path = request.getServletPath(); // decoded, same as AuthFilter
-        Bucket bucket = resolveBucket(request, path);
-
-        if (bucket == null) {
+        String path = request.getServletPath();
+        RateLimitSpec limit = resolveLimit(request, path);
+        if (limit == null) {
             filterChain.doFilter(request, response);
             return;
         }
 
-        ConsumptionProbe probe = bucket.tryConsumeAndReturnRemaining(1);
-        if (!probe.isConsumed()) {
-            reject(response, probe, "Too many requests. Please try again later.");
+        RedisRateLimiter.Consumption shortWindow;
+        RedisRateLimiter.Consumption daily;
+        try {
+            shortWindow = redisRateLimiter.consumeToken(limit.key(), limit.capacity(), limit.refillPeriod());
+            if (!shortWindow.allowed()) {
+                reject(response, shortWindow, "Too many requests. Please try again later.");
+                return;
+            }
+
+            daily = consumeDaily(request, path);
+        } catch (RateLimitUnavailableException e) {
+            log.error("Shared rate limiter unavailable; rejecting request", e);
+            rejectUnavailable(response);
             return;
         }
 
-        ConsumptionProbe daily = consumeDaily(request, path);
-        if (daily != null && !daily.isConsumed()) {
+        if (daily != null && !daily.allowed()) {
             reject(response, daily, "Daily limit reached. Please try again tomorrow.");
             return;
         }
 
-        response.setHeader("X-Rate-Limit-Remaining", String.valueOf(probe.getRemainingTokens()));
+        response.setHeader("X-Rate-Limit-Remaining", Long.toString(shortWindow.remaining()));
         filterChain.doFilter(request, response);
     }
 
-    private void reject(HttpServletResponse response, ConsumptionProbe probe, String message) throws IOException {
-        long waitSeconds = Math.max(1, TimeUnit.NANOSECONDS.toSeconds(probe.getNanosToWaitForRefill()));
+    private void reject(
+            HttpServletResponse response,
+            RedisRateLimiter.Consumption consumption,
+            String message) throws IOException {
+        long waitSeconds = Math.max(1, (consumption.retryAfterMillis() + 999) / 1_000);
         response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
-        response.setHeader("Retry-After", String.valueOf(waitSeconds));
+        response.setHeader("Retry-After", Long.toString(waitSeconds));
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         objectMapper.writeValue(response.getWriter(), Response.message(429, message));
     }
 
-    private Bucket resolveBucket(HttpServletRequest request, String path) {
-        // 1. Public auth endpoints: one bucket per IP *per endpoint*
+    private void rejectUnavailable(HttpServletResponse response) throws IOException {
+        response.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
+        response.setHeader("Retry-After", "5");
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        objectMapper.writeValue(
+                response.getWriter(),
+                Response.message(503, "Request protection is temporarily unavailable."));
+    }
+
+    private RateLimitSpec resolveLimit(HttpServletRequest request, String path) {
         if (path.equals("/api/v1/auth/login")
                 || path.equals("/api/v1/auth/register")
                 || path.equals("/api/v1/auth/refresh")
                 || path.equals("/api/v1/auth/logout")
                 || path.equals("/api/v1/auth/verify-email")
                 || path.equals("/api/v1/auth/resend-verification")) {
-            String key = "auth:" + getClientIp(request) + ":" + path;
-            return authCache.get(key, _ -> createBucket(10, Duration.ofMinutes(1)));
+            String key = KEY_PREFIX + "minute:auth:" + getClientIpKey(request) + ":" + path;
+            return new RateLimitSpec(key, 10, Duration.ofMinutes(1));
         }
 
-        // 2. Translate: per user
         if (path.equals("/api/v1/translate")) {
-            String key = getRateLimitUserKey(request);
-            return translateCache.get(key, _ -> createBucket(20, Duration.ofMinutes(1)));
+            return new RateLimitSpec(
+                    KEY_PREFIX + "minute:translate:" + getRateLimitUserKey(request),
+                    20,
+                    Duration.ofMinutes(1));
         }
 
-        // 3. TTS: per user
         if (path.startsWith("/api/v1/tts/") || path.equals("/api/v1/tts")) {
-            String key = getRateLimitUserKey(request);
-            return ttsCache.get(key, _ -> createBucket(10, Duration.ofMinutes(1)));
+            return new RateLimitSpec(
+                    KEY_PREFIX + "minute:tts:" + getRateLimitUserKey(request),
+                    10,
+                    Duration.ofMinutes(1));
         }
 
         return null;
     }
 
-    private Bucket createBucket(int capacity, Duration refillDuration) {
-        Bandwidth limit = Bandwidth.builder()
-                .capacity(capacity)
-                .refillGreedy(capacity, refillDuration)
-                .build();
-        return Bucket.builder()
-                .addLimit(limit)
-                .build();
-    }
-
     private String getRateLimitUserKey(HttpServletRequest request) {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth != null && auth.isAuthenticated()
-                && !(auth instanceof AnonymousAuthenticationToken)
-                && auth.getName() != null) {
-            return "user:" + auth.getName();
+                && !(auth instanceof AnonymousAuthenticationToken)) {
+            if (auth.getPrincipal() instanceof AuthUser authUser
+                    && authUser.getUser().getId() != null) {
+                return "user:" + authUser.getUser().getId();
+            }
+            if (auth.getName() != null) {
+                return "user:" + TokenHasher.sha256(auth.getName());
+            }
         }
-        return "ip:" + getClientIp(request);
+        return "ip:" + getClientIpKey(request);
     }
 
-    private String getClientIp(HttpServletRequest request) {
-        return request.getRemoteAddr();
+    private String getClientIpKey(HttpServletRequest request) {
+        return TokenHasher.sha256(request.getRemoteAddr());
     }
 
-    // Returns null if the path has no daily quota. Per-user is checked first, so a
-    // blocked user does not use up the global budget.
-    private ConsumptionProbe consumeDaily(HttpServletRequest request, String path) {
+    private RedisRateLimiter.Consumption consumeDaily(HttpServletRequest request, String path) {
         if (path.equals("/api/v1/auth/register")) {
-            return registerDailyCache
-                    .get(getClientIp(request), _ -> createDailyBucket(registerIpDaily))
-                    .tryConsumeAndReturnRemaining(1);
+            return redisRateLimiter.consumeDaily(
+                    KEY_PREFIX + "daily:register:" + getClientIpKey(request),
+                    registerIpDaily);
         }
+
         boolean translate = path.equals("/api/v1/translate");
         boolean tts = path.equals("/api/v1/tts") || path.startsWith("/api/v1/tts/");
         if (!translate && !tts) {
             return null;
         }
 
-        String user = getRateLimitUserKey(request);
-        Bucket perUser = translate
-                ? translateDailyCache.get(user, _ -> createDailyBucket(translateUserDaily))
-                : ttsDailyCache.get(user, _ -> createDailyBucket(ttsUserDaily));
-
-        ConsumptionProbe probe = perUser.tryConsumeAndReturnRemaining(1);
-        if (!probe.isConsumed()) {
-            return probe;
+        String userKey = getRateLimitUserKey(request);
+        RedisRateLimiter.Consumption userLimit = translate
+                ? redisRateLimiter.consumeDaily(
+                        KEY_PREFIX + "daily:translate:user:" + userKey,
+                        translateUserDaily)
+                : redisRateLimiter.consumeDaily(
+                        KEY_PREFIX + "daily:tts:user:" + userKey,
+                        ttsUserDaily);
+        if (!userLimit.allowed()) {
+            return userLimit;
         }
-        return (translate ? translateGlobalDaily : ttsGlobalDaily).tryConsumeAndReturnRemaining(1);
+
+        return translate
+                ? redisRateLimiter.consumeDaily(
+                        KEY_PREFIX + "daily:translate:global",
+                        translateGlobalDaily)
+                : redisRateLimiter.consumeDaily(
+                        KEY_PREFIX + "daily:tts:global",
+                        ttsGlobalDaily);
     }
 
-    private Bucket createDailyBucket(int capacity) {
-        return Bucket.builder()
-                .addLimit(Bandwidth.builder()
-                        .capacity(capacity)
-                        .refillIntervally(capacity, Duration.ofDays(1))
-                        .build())
-                .build();
+    private record RateLimitSpec(String key, int capacity, Duration refillPeriod) {
     }
 }
