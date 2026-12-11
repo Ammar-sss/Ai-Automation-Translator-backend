@@ -1,6 +1,6 @@
 package com.just.AiAutomationTranslater.translatorservice.tts.dto;
 
-import com.just.AiAutomationTranslater.translatorservice.enums.LanguageTarget;
+import com.just.AiAutomationTranslater.translatorservice.enums.Language;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -13,7 +13,7 @@ public class TtsRequest {
     private String text;
 
     @NotNull(message = "Language is required")
-    private LanguageTarget language;
+    private Language language;
 
     // Optional: Flutter can override the default voice if needed
     private String voiceId;

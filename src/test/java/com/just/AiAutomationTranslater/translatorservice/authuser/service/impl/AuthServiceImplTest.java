@@ -1,0 +1,1100 @@
+package com.just.AiAutomationTranslater.translatorservice.authuser.service.impl;
+
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.*;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.RefreshToken;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.VerificationToken;
+import com.just.AiAutomationTranslater.translatorservice.authuser.event.VerificationEmailEvent;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.VerificationTokenRepository;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.ConflictException;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
+import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
+import com.just.AiAutomationTranslater.translatorservice.role.repository.RoleRepository;
+import com.just.AiAutomationTranslater.translatorservice.security.JwtService;
+import com.just.AiAutomationTranslater.translatorservice.security.TokenHasher;
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.modelmapper.ModelMapper;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.time.Instant;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+@DisplayName("AuthServiceImpl Unit Tests")
+class AuthServiceImplTest {
+
+    @Mock
+    private UserRepository userRepository;
+
+    @Mock
+    private RoleRepository roleRepository;
+
+    @Mock
+    private RefreshTokenRepository refreshTokenRepository;
+
+    @Mock
+    private VerificationTokenRepository verificationTokenRepository;
+
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
+
+    @Mock
+    private JwtService jwtService;
+
+    @Mock
+    private PasswordEncoder passwordEncoder;
+
+    @Mock
+    private ModelMapper modelMapper;
+
+    @InjectMocks
+    private AuthServiceImpl authService;
+
+    @Captor
+    private ArgumentCaptor<User> userCaptor;
+
+    @Captor
+    private ArgumentCaptor<RefreshToken> refreshTokenCaptor;
+
+    private User testUser;
+    private Role userRole;
+    private LoginRequest validLoginRequest;
+    private RegisterRequest validRegisterRequest;
+    private String testEmail;
+    private String testPassword;
+    private String testAccessToken;
+    private String testRefreshToken;
+    private String hashedRefreshToken;
+
+    @BeforeEach
+    void setUp() {
+        ReflectionTestUtils.setField(authService, "codeExpirationMinutes", 3L);
+        ReflectionTestUtils.setField(authService, "maxVerificationAttempts", 5);
+        ReflectionTestUtils.setField(authService, "maxCodesPerDay", 10);
+
+        testEmail = "test@example.com";
+        testPassword = "Password123!";
+        testAccessToken = "access-token-jwt";
+        testRefreshToken = "refresh-token-jwt";
+        hashedRefreshToken = TokenHasher.sha256(testRefreshToken);
+
+        userRole = Role.builder()
+                .id(1L)
+                .roleName("USER")
+                .build();
+
+        testUser = User.builder()
+                .id(1L)
+                .username("testuser")
+                .email(testEmail)
+                .password("encoded-password")
+                .enabled(true)
+                .emailVerified(true)
+                .failedAttempts(0)
+                .lockUntil(null)
+                .lastLoginAttempt(null)
+                .roles(new HashSet<>(Set.of(userRole)))
+                .build();
+
+        validLoginRequest = new LoginRequest();
+        validLoginRequest.setEmail(testEmail);
+        validLoginRequest.setPassword(testPassword);
+
+        validRegisterRequest = new RegisterRequest();
+        validRegisterRequest.setUsername("testuser");
+        validRegisterRequest.setEmail(testEmail);
+        validRegisterRequest.setPassword(testPassword);
+    }
+
+    @Test
+    void toStringNeverContainsCode() {
+        var event = new VerificationEmailEvent("ali@example.com", "Ali", "482913");
+        assertThat(event.toString()).doesNotContain("482913").doesNotContain("ali@example.com");
+    }
+
+    @Nested
+    @DisplayName("login() Tests")
+    class LoginTests {
+
+        @Test
+        @DisplayName("login_whenValidCredentials_returnsLoginResponseWithTokens")
+        void login_whenValidCredentials_returnsLoginResponseWithTokens() {
+            // Arrange
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
+            given(passwordEncoder.matches(testPassword, testUser.getPassword())).willReturn(true);
+            given(jwtService.generateAccessToken(testEmail)).willReturn(testAccessToken);
+            given(jwtService.generateRefreshToken(testEmail)).willReturn(testRefreshToken);
+            given(jwtService.getAccessTokenExpirationSeconds()).willReturn(900L);
+            given(jwtService.getRefreshTokenExpirationSeconds()).willReturn(2592000L);
+
+            UserDTO userDTO = new UserDTO();
+            userDTO.setId(1L);
+            userDTO.setUsername("testuser");
+            userDTO.setEmail(testEmail);
+            given(modelMapper.map(testUser, UserDTO.class)).willReturn(userDTO);
+
+            // Act
+            LoginResponse response = authService.login(validLoginRequest);
+
+            // Assert
+            assertThat(response).isNotNull();
+            assertThat(response.getToken()).isEqualTo(testAccessToken);
+            assertThat(response.getRefreshToken()).isEqualTo(testRefreshToken);
+            assertThat(response.getExpiresIn()).isEqualTo(900L);
+            assertThat(response.getRefreshExpiresIn()).isEqualTo(2592000L);
+            assertThat(response.getUser()).isEqualTo(userDTO);
+            assertThat(response.getRoles()).containsExactly("USER");
+
+            verify(userRepository).save(userCaptor.capture());
+            User savedUser = userCaptor.getValue();
+            assertThat(savedUser.getFailedAttempts()).isZero();
+            assertThat(savedUser.getLockUntil()).isNull();
+            assertThat(savedUser.getLastLoginAttempt()).isNotNull();
+
+            verify(refreshTokenRepository).save(refreshTokenCaptor.capture());
+            RefreshToken savedToken = refreshTokenCaptor.getValue();
+            assertThat(savedToken.getToken()).isEqualTo(hashedRefreshToken);
+            assertThat(savedToken.getUserEmail()).isEqualTo(testEmail);
+            assertThat(savedToken.isRevoked()).isFalse();
+            assertThat(savedToken.getExpiryDate()).isNotNull();
+
+            verifyNoMoreInteractions(userRepository, refreshTokenRepository, jwtService, passwordEncoder, modelMapper);
+        }
+
+        @Test
+        @DisplayName("login_whenEmailNotFound_throwsUnauthorizedAccessException")
+        void login_whenEmailNotFound_throwsUnauthorizedAccessException() {
+            // Arrange
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.empty());
+
+            // Act & Assert
+            assertThatThrownBy(() -> authService.login(validLoginRequest))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Invalid email or password");
+
+            verify(userRepository).findByEmail(testEmail.toLowerCase());
+            verify(passwordEncoder).matches(eq(testPassword), isNull());
+            verifyNoMoreInteractions(userRepository, passwordEncoder, jwtService, refreshTokenRepository, modelMapper);
+        }
+
+        @Test
+        @DisplayName("login_whenUserDisabled_throwsUnauthorizedAccessException")
+        void login_whenUserDisabled_throwsUnauthorizedAccessException() {
+            // Arrange
+            User disabledUser = User.builder()
+                    .id(1L)
+                    .username("testuser")
+                    .email(testEmail)
+                    .password("encoded-password")
+                    .enabled(false)
+                    .emailVerified(true)
+                    .failedAttempts(0)
+                    .lockUntil(null)
+                    .lastLoginAttempt(null)
+                    .roles(new HashSet<>(Set.of(userRole)))
+                    .build();
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(disabledUser));
+            given(passwordEncoder.matches(testPassword, disabledUser.getPassword())).willReturn(true);
+
+            // Act & Assert
+            assertThatThrownBy(() -> authService.login(validLoginRequest))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Your account is disabled");
+
+            verify(userRepository).findByEmail(testEmail.toLowerCase());
+            verify(passwordEncoder).matches(testPassword, disabledUser.getPassword());
+            verifyNoMoreInteractions(userRepository, passwordEncoder, jwtService, refreshTokenRepository, modelMapper);
+        }
+
+        @Test
+        @DisplayName("login_whenAccountLocked_throwsUnauthorizedAccessException")
+        void login_whenAccountLocked_throwsUnauthorizedAccessException() {
+            // Arrange
+            User lockedUser = User.builder()
+                    .id(1L)
+                    .username("testuser")
+                    .email(testEmail)
+                    .password("encoded-password")
+                    .enabled(true)
+                    .emailVerified(true)
+                    .failedAttempts(5)
+                    .lockUntil(Instant.now().plusSeconds(300))
+                    .lastLoginAttempt(null)
+                    .roles(new HashSet<>(Set.of(userRole)))
+                    .build();
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(lockedUser));
+
+            // Act & Assert
+            assertThatThrownBy(() -> authService.login(validLoginRequest))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Invalid email or password");
+
+            verify(userRepository).findByEmail(testEmail.toLowerCase());
+            verify(passwordEncoder).matches(testPassword, lockedUser.getPassword());
+            verifyNoMoreInteractions(userRepository, passwordEncoder, jwtService, refreshTokenRepository, modelMapper);
+        }
+
+        @Test
+        @DisplayName("login_whenLockExpired_resetsLockAndAllowsLogin")
+        void login_whenLockExpired_resetsLockAndAllowsLogin() {
+            // Arrange
+            User lockedUser = User.builder()
+                    .id(1L)
+                    .username("testuser")
+                    .email(testEmail)
+                    .password("encoded-password")
+                    .enabled(true)
+                    .emailVerified(true)
+                    .failedAttempts(5)
+                    .lockUntil(Instant.now().minusSeconds(300))
+                    .lastLoginAttempt(null)
+                    .roles(new HashSet<>(Set.of(userRole)))
+                    .build();
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(lockedUser));
+            given(passwordEncoder.matches(testPassword, lockedUser.getPassword())).willReturn(true);
+            given(jwtService.generateAccessToken(testEmail)).willReturn(testAccessToken);
+            given(jwtService.generateRefreshToken(testEmail)).willReturn(testRefreshToken);
+            given(jwtService.getAccessTokenExpirationSeconds()).willReturn(900L);
+            given(jwtService.getRefreshTokenExpirationSeconds()).willReturn(2592000L);
+            given(modelMapper.map(any(User.class), eq(UserDTO.class))).willReturn(new UserDTO());
+
+            // Act
+            LoginResponse response = authService.login(validLoginRequest);
+
+            // Assert
+            assertThat(response).isNotNull();
+
+            verify(userRepository).save(userCaptor.capture());
+            User savedUser = userCaptor.getValue();
+            assertThat(savedUser.getFailedAttempts()).isZero();
+            assertThat(savedUser.getLockUntil()).isNull();
+        }
+
+        @Test
+        @DisplayName("login_whenInvalidPassword_incrementsFailedAttemptsAndLocksAfter5")
+        void login_whenInvalidPassword_incrementsFailedAttemptsAndLocksAfter5() {
+            // Arrange
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
+            given(passwordEncoder.matches(testPassword, testUser.getPassword())).willReturn(false);
+
+            // Act & Assert - First 4 attempts
+            for (int i = 1; i <= 4; i++) {
+                assertThatThrownBy(() -> authService.login(validLoginRequest))
+                        .isInstanceOf(UnauthorizedAccessException.class)
+                        .hasMessage("Invalid email or password");
+
+                verify(userRepository, org.mockito.Mockito.times(i)).save(userCaptor.capture());
+                List<User> allSavedUsers = userCaptor.getAllValues();
+                User savedUser = allSavedUsers.getLast();
+                assertThat(savedUser.getFailedAttempts()).isEqualTo(i);
+                assertThat(savedUser.getLockUntil()).isNull();
+            }
+
+            // 5th attempt - should lock account
+            assertThatThrownBy(() -> authService.login(validLoginRequest))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Invalid email or password");
+
+            verify(userRepository, org.mockito.Mockito.times(5)).save(userCaptor.capture());
+            List<User> allSavedUsers = userCaptor.getAllValues();
+            User savedUser = allSavedUsers.getLast();
+            assertThat(savedUser.getFailedAttempts()).isEqualTo(5);
+            assertThat(savedUser.getLockUntil()).isNotNull();
+            assertThat(savedUser.getLockUntil()).isAfter(Instant.now());
+            assertThat(savedUser.getLockUntil()).isBeforeOrEqualTo(Instant.now().plusSeconds(900));
+        }
+
+        @Test
+        @DisplayName("login_whenEmailHasWhitespace_normalizesEmail")
+        void login_whenEmailHasWhitespace_normalizesEmail() {
+            // Arrange
+            LoginRequest requestWithWhitespace = new LoginRequest();
+            requestWithWhitespace.setEmail("  " + testEmail + "  ");
+            requestWithWhitespace.setPassword(testPassword);
+
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
+            given(passwordEncoder.matches(testPassword, testUser.getPassword())).willReturn(true);
+            given(jwtService.generateAccessToken(testEmail)).willReturn(testAccessToken);
+            given(jwtService.generateRefreshToken(testEmail)).willReturn(testRefreshToken);
+            given(jwtService.getAccessTokenExpirationSeconds()).willReturn(900L);
+            given(jwtService.getRefreshTokenExpirationSeconds()).willReturn(2592000L);
+            given(modelMapper.map(any(User.class), eq(UserDTO.class))).willReturn(new UserDTO());
+
+            // Act
+            authService.login(requestWithWhitespace);
+
+            // Assert
+            verify(userRepository).findByEmail(testEmail.toLowerCase());
+        }
+
+        @ParameterizedTest
+        @NullAndEmptySource
+        @ValueSource(strings = {"invalid-email", "test@", "@example.com"})
+        @DisplayName("login_whenEmailIsInvalid_throwsUnauthorizedAccessException")
+        void login_whenEmailIsInvalid_throwsUnauthorizedAccessException(String invalidEmail) {
+            // Arrange
+            LoginRequest request = new LoginRequest();
+            request.setEmail(invalidEmail);
+            request.setPassword(testPassword);
+
+            // Act & Assert
+            assertThatThrownBy(() -> authService.login(request))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Invalid email or password");
+        }
+    }
+
+    @Nested
+    @DisplayName("register() Tests")
+    class RegisterTests {
+
+        @Test
+        @DisplayName("register_whenValidRequest_returnsUserDTO")
+        void register_whenValidRequest_returnsUserDTO() {
+            // Arrange
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.empty());
+            given(roleRepository.findByRoleName("USER")).willReturn(Optional.of(userRole));
+            given(passwordEncoder.encode(testPassword)).willReturn("encoded-password");
+
+            User savedUser = User.builder()
+                    .id(1L)
+                    .username("testuser")
+                    .email(testEmail)
+                    .password("encoded-password")
+                    .enabled(true)
+                    .failedAttempts(0)
+                    .lockUntil(null)
+                    .lastLoginAttempt(null)
+                    .roles(new HashSet<>(Set.of(userRole)))
+                    .build();
+            given(userRepository.save(any(User.class))).willReturn(savedUser);
+
+            UserDTO userDTO = new UserDTO();
+            userDTO.setId(1L);
+            userDTO.setUsername("testuser");
+            userDTO.setEmail(testEmail);
+            given(modelMapper.map(any(User.class), eq(UserDTO.class))).willReturn(userDTO);
+
+            // Act
+            UserDTO response = authService.register(validRegisterRequest);
+
+            // Assert
+            assertThat(response).isNotNull();
+            assertThat(response.getId()).isEqualTo(1L);
+            assertThat(response.getUsername()).isEqualTo("testuser");
+            assertThat(response.getEmail()).isEqualTo(testEmail);
+
+            verify(userRepository).save(userCaptor.capture());
+            User createdUser = userCaptor.getValue();
+            assertThat(createdUser.getUsername()).isEqualTo("testuser");
+            assertThat(createdUser.getEmail()).isEqualTo(testEmail.toLowerCase());
+            assertThat(createdUser.getPassword()).isEqualTo("encoded-password");
+            assertThat(createdUser.isEnabled()).isTrue();
+            assertThat(createdUser.getFailedAttempts()).isZero();
+            assertThat(createdUser.getLockUntil()).isNull();
+            assertThat(createdUser.getLastLoginAttempt()).isNull();
+            assertThat(createdUser.getRoles()).hasSize(1);
+            assertThat(createdUser.getRoles().iterator().next().getRoleName()).isEqualTo("USER");
+        }
+
+        @Test
+        @DisplayName("register_whenEmailAlreadyExists_throwsConflictException")
+        void register_whenEmailAlreadyExists_throwsConflictException() {
+            // Arrange
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
+
+            // Act & Assert
+            assertThatThrownBy(() -> authService.register(validRegisterRequest))
+                    .isInstanceOf(ConflictException.class)
+                    .hasMessage("Email already exists");
+
+            verify(userRepository).findByEmail(testEmail.toLowerCase());
+            verifyNoMoreInteractions(userRepository, roleRepository, passwordEncoder, modelMapper);
+        }
+
+        @Test
+        @DisplayName("register_whenUnverifiedEmailExists_overwritesUserAndIssuesNewCode")
+        void register_whenUnverifiedEmailExists_overwritesUserAndIssuesNewCode() {
+            // Arrange
+            testUser.setEmailVerified(false);
+            testUser.setUsername("olduser");
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
+            given(verificationTokenRepository.countByUserIdAndCreatedAtAfter(eq(1L), any(Instant.class))).willReturn(1L);
+            given(passwordEncoder.encode(testPassword)).willReturn("new-encoded-password");
+            given(modelMapper.map(testUser, UserDTO.class)).willReturn(new UserDTO());
+
+            // Act
+            authService.register(validRegisterRequest);
+
+            // Assert
+            verify(userRepository).save(testUser);
+            assertThat(testUser.getUsername()).isEqualTo("testuser");
+            assertThat(testUser.getPassword()).isEqualTo("new-encoded-password");
+            verify(refreshTokenRepository).revokeAllByUserEmail(testEmail);
+            verify(verificationTokenRepository).supersedeActive(eq(1L), any(Instant.class));
+            verify(verificationTokenRepository).save(any(VerificationToken.class));
+            verify(eventPublisher).publishEvent(any(VerificationEmailEvent.class));
+        }
+
+        @Test
+        @DisplayName("register_whenDefaultRoleNotFound_throwsNotFoundException")
+        void register_whenDefaultRoleNotFound_throwsNotFoundException() {
+            // Arrange
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.empty());
+            given(roleRepository.findByRoleName("USER")).willReturn(Optional.empty());
+
+            // Act & Assert
+            assertThatThrownBy(() -> authService.register(validRegisterRequest))
+                    .isInstanceOf(NotFoundException.class)
+                    .hasMessage("Default role User not found");
+        }
+
+        @ParameterizedTest
+        @NullAndEmptySource
+        @ValueSource(strings = {"short", "nouppercase1!", "NOLOWERCASE1!", "NoDigits!", "NoSpecialChar1"})
+        @DisplayName("register_whenPasswordInvalid_throwsIllegalArgumentException")
+        void register_whenPasswordInvalid_throwsIllegalArgumentException(String invalidPassword) {
+            // Arrange
+            RegisterRequest request = new RegisterRequest();
+            request.setUsername("testuser");
+            request.setEmail(testEmail);
+            request.setPassword(invalidPassword);
+
+            // Act & Assert
+            assertThatThrownBy(() -> authService.register(request))
+                    .isInstanceOf(IllegalArgumentException.class);
+
+            verifyNoMoreInteractions(userRepository, roleRepository, passwordEncoder, modelMapper);
+        }
+
+        @Test
+        @DisplayName("register_whenEmailHasWhitespace_normalizesEmail")
+        void register_whenEmailHasWhitespace_normalizesEmail() {
+            // Arrange
+            RegisterRequest requestWithWhitespace = new RegisterRequest();
+            requestWithWhitespace.setUsername("testuser");
+            requestWithWhitespace.setEmail("  " + testEmail + "  ");
+            requestWithWhitespace.setPassword(testPassword);
+
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.empty());
+            given(roleRepository.findByRoleName("USER")).willReturn(Optional.of(userRole));
+            given(passwordEncoder.encode(testPassword)).willReturn("encoded-password");
+            given(userRepository.save(any(User.class))).willReturn(User.builder()
+                    .id(1L)
+                    .username("testuser")
+                    .email(testEmail)
+                    .password("encoded-password")
+                    .enabled(true)
+                    .failedAttempts(0)
+                    .lockUntil(null)
+                    .lastLoginAttempt(null)
+                    .roles(new HashSet<>(Set.of(userRole)))
+                    .build());
+            given(modelMapper.map(any(User.class), eq(UserDTO.class))).willReturn(new UserDTO());
+
+            // Act
+            authService.register(requestWithWhitespace);
+
+            // Assert
+            verify(userRepository).findByEmail(testEmail.toLowerCase());
+            verify(userRepository).save(userCaptor.capture());
+            assertThat(userCaptor.getValue().getEmail()).isEqualTo(testEmail.toLowerCase());
+        }
+    }
+
+    @Nested
+    @DisplayName("refreshToken() Tests")
+    class RefreshTokenTests {
+
+        @Test
+        @DisplayName("refreshToken_whenValidToken_returnsNewTokens")
+        void refreshToken_whenValidToken_returnsNewTokens() {
+            // Arrange
+            String newAccessToken = "new-access-token";
+            String newRefreshToken = "new-refresh-token";
+            String hashedNewRefreshToken = TokenHasher.sha256(newRefreshToken);
+
+            Claims claims = org.mockito.Mockito.mock(Claims.class);
+            given(claims.getSubject()).willReturn(testEmail);
+
+            given(jwtService.parseRefreshClaims(testRefreshToken)).willReturn(claims);
+
+            RefreshToken storedToken = RefreshToken.builder()
+                    .id(1L)
+                    .token(hashedRefreshToken)
+                    .userEmail(testEmail)
+                    .expiryDate(Instant.now().plusSeconds(3600))
+                    .revoked(false)
+                    .build();
+
+            given(refreshTokenRepository.findByToken(hashedRefreshToken)).willReturn(Optional.of(storedToken));
+            given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
+            given(jwtService.generateRefreshToken(testEmail)).willReturn(newRefreshToken);
+            given(jwtService.generateAccessToken(testEmail)).willReturn(newAccessToken);
+            given(jwtService.getAccessTokenExpirationSeconds()).willReturn(900L);
+            given(jwtService.getRefreshTokenExpirationSeconds()).willReturn(2592000L);
+            given(modelMapper.map(any(User.class), eq(UserDTO.class))).willReturn(new UserDTO());
+
+            // Act
+            LoginResponse response = authService.refreshToken(testRefreshToken);
+
+            // Assert
+            assertThat(response).isNotNull();
+            assertThat(response.getToken()).isEqualTo(newAccessToken);
+            assertThat(response.getRefreshToken()).isEqualTo(newRefreshToken);
+
+            verify(refreshTokenRepository, org.mockito.Mockito.times(2)).save(refreshTokenCaptor.capture());
+            List<RefreshToken> allSavedTokens = refreshTokenCaptor.getAllValues();
+
+            RefreshToken savedOldToken = allSavedTokens.getFirst();
+            assertThat(savedOldToken.isRevoked()).isTrue();
+            assertThat(savedOldToken.getRevokedDate()).isNotNull();
+            assertThat(savedOldToken.getReplacedByToken()).isEqualTo(hashedNewRefreshToken);
+
+            RefreshToken savedNewToken = allSavedTokens.get(1);
+            assertThat(savedNewToken.getToken()).isEqualTo(hashedNewRefreshToken);
+            assertThat(savedNewToken.getUserEmail()).isEqualTo(testEmail);
+            assertThat(savedNewToken.isRevoked()).isFalse();
+        }
+
+        @Test
+        @DisplayName("refreshToken_whenTokenNotFound_throwsUnauthorizedAccessException")
+        void refreshToken_whenTokenNotFound_throwsUnauthorizedAccessException() {
+            // Arrange
+            Claims claims = org.mockito.Mockito.mock(Claims.class);
+            given(claims.getSubject()).willReturn(testEmail);
+            given(jwtService.parseRefreshClaims(testRefreshToken)).willReturn(claims);
+            given(refreshTokenRepository.findByToken(hashedRefreshToken)).willReturn(Optional.empty());
+
+            // Act & Assert
+            assertThatThrownBy(() -> authService.refreshToken(testRefreshToken))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Invalid refresh token");
+        }
+
+        @Test
+        @DisplayName("refreshToken_whenTokenSubjectMismatch_throwsUnauthorizedAccessException")
+        void refreshToken_whenTokenSubjectMismatch_throwsUnauthorizedAccessException() {
+            // Arrange
+            Claims claims = org.mockito.Mockito.mock(Claims.class);
+            given(claims.getSubject()).willReturn("other@example.com");
+            given(jwtService.parseRefreshClaims(testRefreshToken)).willReturn(claims);
+
+            RefreshToken storedToken = RefreshToken.builder()
+                    .token(hashedRefreshToken)
+                    .userEmail(testEmail)
+                    .expiryDate(Instant.now().plusSeconds(3600))
+                    .revoked(false)
+                    .build();
+
+            given(refreshTokenRepository.findByToken(hashedRefreshToken)).willReturn(Optional.of(storedToken));
+
+            // Act & Assert
+            assertThatThrownBy(() -> authService.refreshToken(testRefreshToken))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Token subject mismatch");
+        }
+
+        @Test
+        @DisplayName("refreshToken_whenTokenRevoked_revokesAllUserTokensAndThrows")
+        void refreshToken_whenTokenRevoked_revokesAllUserTokensAndThrows() {
+            // Arrange
+            Claims claims = org.mockito.Mockito.mock(Claims.class);
+            given(claims.getSubject()).willReturn(testEmail);
+            given(jwtService.parseRefreshClaims(testRefreshToken)).willReturn(claims);
+
+            RefreshToken storedToken = RefreshToken.builder()
+                    .token(hashedRefreshToken)
+                    .userEmail(testEmail)
+                    .expiryDate(Instant.now().plusSeconds(3600))
+                    .revoked(true)
+                    .build();
+
+            given(refreshTokenRepository.findByToken(hashedRefreshToken)).willReturn(Optional.of(storedToken));
+
+            // Act & Assert
+            assertThatThrownBy(() -> authService.refreshToken(testRefreshToken))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Revoked token reused. Session terminated.");
+
+            verify(refreshTokenRepository).revokeAllByUserEmail(testEmail);
+        }
+
+        @Test
+        @DisplayName("refreshToken_whenTokenExpired_throwsUnauthorizedAccessException")
+        void refreshToken_whenTokenExpired_throwsUnauthorizedAccessException() {
+            // Arrange
+            Claims claims = org.mockito.Mockito.mock(Claims.class);
+            given(claims.getSubject()).willReturn(testEmail);
+            given(jwtService.parseRefreshClaims(testRefreshToken)).willReturn(claims);
+
+            RefreshToken storedToken = RefreshToken.builder()
+                    .token(hashedRefreshToken)
+                    .userEmail(testEmail)
+                    .expiryDate(Instant.now().minusSeconds(3600))
+                    .revoked(false)
+                    .build();
+
+            given(refreshTokenRepository.findByToken(hashedRefreshToken)).willReturn(Optional.of(storedToken));
+
+            // Act & Assert
+            assertThatThrownBy(() -> authService.refreshToken(testRefreshToken))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Expired refresh token");
+        }
+
+        @Test
+        @DisplayName("refreshToken_whenUserNotFound_throwsUnauthorizedAccessException")
+        void refreshToken_whenUserNotFound_throwsUnauthorizedAccessException() {
+            // Arrange
+            Claims claims = org.mockito.Mockito.mock(Claims.class);
+            given(claims.getSubject()).willReturn(testEmail);
+            given(jwtService.parseRefreshClaims(testRefreshToken)).willReturn(claims);
+
+            RefreshToken storedToken = RefreshToken.builder()
+                    .token(hashedRefreshToken)
+                    .userEmail(testEmail)
+                    .expiryDate(Instant.now().plusSeconds(3600))
+                    .revoked(false)
+                    .build();
+
+            given(refreshTokenRepository.findByToken(hashedRefreshToken)).willReturn(Optional.of(storedToken));
+            given(userRepository.findByEmail(testEmail)).willReturn(Optional.empty());
+
+            // Act & Assert
+            assertThatThrownBy(() -> authService.refreshToken(testRefreshToken))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("User not found");
+        }
+
+        @Test
+        @DisplayName("refreshToken_whenUserDisabled_throwsUnauthorizedAccessException")
+        void refreshToken_whenUserDisabled_throwsUnauthorizedAccessException() {
+            // Arrange
+            Claims claims = org.mockito.Mockito.mock(Claims.class);
+            given(claims.getSubject()).willReturn(testEmail);
+            given(jwtService.parseRefreshClaims(testRefreshToken)).willReturn(claims);
+
+            RefreshToken storedToken = RefreshToken.builder()
+                    .token(hashedRefreshToken)
+                    .userEmail(testEmail)
+                    .expiryDate(Instant.now().plusSeconds(3600))
+                    .revoked(false)
+                    .build();
+
+            User disabledUser = User.builder()
+                    .id(1L)
+                    .username("testuser")
+                    .email(testEmail)
+                    .password("encoded-password")
+                    .enabled(false)
+                    .failedAttempts(0)
+                    .lockUntil(null)
+                    .lastLoginAttempt(null)
+                    .roles(new HashSet<>(Set.of(userRole)))
+                    .build();
+            given(refreshTokenRepository.findByToken(hashedRefreshToken)).willReturn(Optional.of(storedToken));
+            given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(disabledUser));
+
+            // Act & Assert
+            assertThatThrownBy(() -> authService.refreshToken(testRefreshToken))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Account is disabled");
+        }
+
+        @Test
+        @DisplayName("refreshToken_whenJwtException_throwsUnauthorizedAccessException")
+        void refreshToken_whenJwtException_throwsUnauthorizedAccessException() {
+            // Arrange
+            given(jwtService.parseRefreshClaims(testRefreshToken))
+                    .willThrow(new JwtException("Invalid token"));
+
+            // Act & Assert
+            assertThatThrownBy(() -> authService.refreshToken(testRefreshToken))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Invalid or expired refresh token");
+        }
+
+        @Test
+        @DisplayName("refreshToken_whenIllegalArgumentException_throwsUnauthorizedAccessException")
+        void refreshToken_whenIllegalArgumentException_throwsUnauthorizedAccessException() {
+            // Arrange
+            given(jwtService.parseRefreshClaims(testRefreshToken))
+                    .willThrow(new IllegalArgumentException("Invalid token"));
+
+            // Act & Assert
+            assertThatThrownBy(() -> authService.refreshToken(testRefreshToken))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Invalid or expired refresh token");
+        }
+    }
+
+    @Nested
+    @DisplayName("logout() Tests")
+    class LogoutTests {
+
+        @Test
+        @DisplayName("logout_whenValidToken_revokesTokenAndReturnsSuccess")
+        void logout_whenValidToken_revokesTokenAndReturnsSuccess() {
+            // Arrange
+            RefreshToken storedToken = RefreshToken.builder()
+                    .id(1L)
+                    .token(hashedRefreshToken)
+                    .userEmail(testEmail)
+                    .expiryDate(Instant.now().plusSeconds(3600))
+                    .revoked(false)
+                    .build();
+
+            given(refreshTokenRepository.findByToken(hashedRefreshToken)).willReturn(Optional.of(storedToken));
+
+            // Act
+            authService.logout(testRefreshToken);
+
+            // Assert
+            verify(refreshTokenRepository).save(refreshTokenCaptor.capture());
+            RefreshToken savedToken = refreshTokenCaptor.getValue();
+            assertThat(savedToken.isRevoked()).isTrue();
+            assertThat(savedToken.getRevokedDate()).isNotNull();
+        }
+
+        @Test
+        @DisplayName("logout_whenTokenNotFound_throwsUnauthorizedAccessException")
+        void logout_whenTokenNotFound_throwsUnauthorizedAccessException() {
+            // Arrange
+            given(refreshTokenRepository.findByToken(hashedRefreshToken)).willReturn(Optional.empty());
+
+            // Act & Assert
+            assertThatThrownBy(() -> authService.logout(testRefreshToken))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Invalid refresh token");
+        }
+
+        @Test
+        @DisplayName("logout_whenExceptionThrown_throwsUnauthorizedAccessException")
+        void logout_whenExceptionThrown_throwsUnauthorizedAccessException() {
+            // Arrange
+            given(refreshTokenRepository.findByToken(hashedRefreshToken))
+                    .willThrow(new RuntimeException("Database error"));
+
+            // Act & Assert
+            assertThatThrownBy(() -> authService.logout(testRefreshToken))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Invalid refresh token");
+        }
+    }
+
+    @Nested
+    @DisplayName("validatePasswordStrength() Tests")
+    class ValidatePasswordStrengthTests {
+
+        @ParameterizedTest
+        @NullAndEmptySource
+        @ValueSource(strings = {"short", "1234567", "nouppercase1!", "NOLOWERCASE1!", "NoDigits!", "NoSpecialChar1"})
+        @DisplayName("validatePasswordStrength_whenInvalid_throwsIllegalArgumentException")
+        void validatePasswordStrength_whenInvalid_throwsIllegalArgumentException(String invalidPassword) {
+            RegisterRequest request = new RegisterRequest();
+            request.setUsername("testuser");
+            request.setEmail(testEmail);
+            request.setPassword(invalidPassword);
+
+            // Act & Assert - validation happens before repository lookups
+            assertThatThrownBy(() -> authService.register(request))
+                    .isInstanceOf(IllegalArgumentException.class);
+
+            verifyNoMoreInteractions(userRepository, roleRepository, passwordEncoder, modelMapper);
+        }
+
+        @Test
+        @DisplayName("validatePasswordStrength_whenValid_doesNotThrow")
+        void validatePasswordStrength_whenValid_doesNotThrow() {
+            // Arrange
+            String validPassword = "ValidPass123!";
+            RegisterRequest request = new RegisterRequest();
+            request.setUsername("testuser");
+            request.setEmail(testEmail);
+            request.setPassword(validPassword);
+
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.empty());
+            given(roleRepository.findByRoleName("USER")).willReturn(Optional.of(userRole));
+            given(passwordEncoder.encode(validPassword)).willReturn("encoded-password");
+            given(userRepository.save(any(User.class))).willReturn(User.builder()
+                    .id(1L)
+                    .username("testuser")
+                    .email(testEmail)
+                    .password("encoded-password")
+                    .enabled(true)
+                    .failedAttempts(0)
+                    .lockUntil(null)
+                    .lastLoginAttempt(null)
+                    .roles(new HashSet<>(Set.of(userRole)))
+                    .build());
+            given(modelMapper.map(any(User.class), eq(UserDTO.class))).willReturn(new UserDTO());
+
+            // Act & Assert
+            UserDTO response = authService.register(request);
+            assertThat(response).isNotNull();
+        }
+    }
+
+    @Nested
+    @DisplayName("Email Verification Tests")
+    class EmailVerificationTests {
+
+        @Test
+        @DisplayName("login_whenEmailNotVerified_throwsUnauthorizedAccessException")
+        void login_whenEmailNotVerified_throwsUnauthorizedAccessException() {
+            testUser.setEmailVerified(false);
+            given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
+            given(passwordEncoder.matches(testPassword, testUser.getPassword())).willReturn(true);
+
+            assertThatThrownBy(() -> authService.login(validLoginRequest))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Please verify your email address before logging in");
+
+            verifyNoMoreInteractions(jwtService, refreshTokenRepository);
+        }
+
+        @Test
+        @DisplayName("register_issuesVerificationCodeAndPublishesEvent")
+        void register_issuesVerificationCodeAndPublishesEvent() {
+            given(userRepository.findByEmail(testEmail)).willReturn(Optional.empty());
+            given(roleRepository.findByRoleName("USER")).willReturn(Optional.of(userRole));
+            given(passwordEncoder.encode(testPassword)).willReturn("encoded-password");
+            given(userRepository.save(any(User.class))).willAnswer(inv -> {
+                User u = inv.getArgument(0);
+                u.setId(1L);
+                return u;
+            });
+            given(modelMapper.map(any(User.class), eq(UserDTO.class))).willReturn(new UserDTO());
+
+            authService.register(validRegisterRequest);
+
+            ArgumentCaptor<VerificationToken> tokenCaptor = ArgumentCaptor.forClass(VerificationToken.class);
+            verify(verificationTokenRepository).supersedeActive(eq(1L), any(Instant.class));
+            verify(verificationTokenRepository).save(tokenCaptor.capture());
+
+            ArgumentCaptor<VerificationEmailEvent> eventCaptor = ArgumentCaptor.forClass(VerificationEmailEvent.class);
+            verify(eventPublisher).publishEvent(eventCaptor.capture());
+
+            VerificationEmailEvent event = eventCaptor.getValue();
+            assertThat(event.email()).isEqualTo(testEmail);
+            assertThat(event.code()).matches("\\d{6}");
+            assertThat(tokenCaptor.getValue().getTokenHash())
+                    .isEqualTo(TokenHasher.sha256("1:" + event.code()));
+        }
+
+        @Test
+        @DisplayName("verifyEmail_whenValidCode_marksUserVerifiedAndTokenUsed")
+        void verifyEmail_whenValidCode_marksUserVerifiedAndTokenUsed() {
+            testUser.setEmailVerified(false);
+            String code = "123456";
+            VerificationToken token = VerificationToken.builder()
+                    .id(10L)
+                    .user(testUser)
+                    .tokenHash(TokenHasher.sha256("1:" + code))
+                    .expiresAt(Instant.now().plusSeconds(180))
+                    .createdAt(Instant.now())
+                    .attempts(0)
+                    .build();
+
+            VerifyEmailRequest request = new VerifyEmailRequest();
+            request.setEmail(testEmail);
+            request.setCode(code);
+
+            given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
+            given(verificationTokenRepository.findTopByUserIdOrderByCreatedAtDesc(1L)).willReturn(Optional.of(token));
+            given(verificationTokenRepository.incrementAttempts(10L, 5)).willReturn(1);
+            given(verificationTokenRepository.markUsed(eq(10L), any(Instant.class))).willReturn(1);
+
+            authService.verifyEmail(request);
+
+            assertThat(testUser.isEmailVerified()).isTrue();
+            verify(verificationTokenRepository).markUsed(eq(10L), any(Instant.class));
+            verify(userRepository).save(testUser);
+        }
+
+        @Test
+        @DisplayName("verifyEmail_whenWrongCode_incrementsAttemptsAndThrows")
+        void verifyEmail_whenWrongCode_incrementsAttemptsAndThrows() {
+            testUser.setEmailVerified(false);
+            VerificationToken token = VerificationToken.builder()
+                    .id(10L)
+                    .user(testUser)
+                    .tokenHash(TokenHasher.sha256("1:123456"))
+                    .expiresAt(Instant.now().plusSeconds(180))
+                    .createdAt(Instant.now())
+                    .attempts(4)
+                    .build();
+
+            VerifyEmailRequest request = new VerifyEmailRequest();
+            request.setEmail(testEmail);
+            request.setCode("999999");
+
+            given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
+            given(verificationTokenRepository.findTopByUserIdOrderByCreatedAtDesc(1L)).willReturn(Optional.of(token));
+            given(verificationTokenRepository.incrementAttempts(10L, 5)).willReturn(1);
+
+            assertThatThrownBy(() -> authService.verifyEmail(request))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Invalid or expired verification code");
+
+            assertThat(testUser.isEmailVerified()).isFalse();
+            verify(verificationTokenRepository).incrementAttempts(10L, 5);
+            verify(verificationTokenRepository, never()).markUsed(any(), any());
+            verify(userRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("verifyEmail_whenAttemptsExhausted_throwsUnauthorizedAccessException")
+        void verifyEmail_whenAttemptsExhausted_throwsUnauthorizedAccessException() {
+            testUser.setEmailVerified(false);
+            VerificationToken token = VerificationToken.builder()
+                    .id(10L)
+                    .user(testUser)
+                    .tokenHash(TokenHasher.sha256("1:123456"))
+                    .expiresAt(Instant.now().plusSeconds(180))
+                    .createdAt(Instant.now())
+                    .attempts(5)
+                    .build();
+
+            VerifyEmailRequest request = new VerifyEmailRequest();
+            request.setEmail(testEmail);
+            request.setCode("123456");
+
+            given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
+            given(verificationTokenRepository.findTopByUserIdOrderByCreatedAtDesc(1L)).willReturn(Optional.of(token));
+            given(verificationTokenRepository.incrementAttempts(10L, 5)).willReturn(0);
+
+            assertThatThrownBy(() -> authService.verifyEmail(request))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Invalid or expired verification code");
+
+            assertThat(testUser.isEmailVerified()).isFalse();
+            verify(verificationTokenRepository, never()).markUsed(any(), any());
+            verify(userRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("verifyEmail_whenExpiredToken_throwsUnauthorizedAccessException")
+        void verifyEmail_whenExpiredToken_throwsUnauthorizedAccessException() {
+            testUser.setEmailVerified(false);
+            VerificationToken token = VerificationToken.builder()
+                    .id(10L)
+                    .user(testUser)
+                    .tokenHash(TokenHasher.sha256("1:123456"))
+                    .expiresAt(Instant.now().minusSeconds(10))
+                    .createdAt(Instant.now().minusSeconds(200))
+                    .build();
+
+            VerifyEmailRequest request = new VerifyEmailRequest();
+            request.setEmail(testEmail);
+            request.setCode("123456");
+
+            given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
+            given(verificationTokenRepository.findTopByUserIdOrderByCreatedAtDesc(1L)).willReturn(Optional.of(token));
+
+            assertThatThrownBy(() -> authService.verifyEmail(request))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Invalid or expired verification code");
+        }
+
+        @Test
+        @DisplayName("verifyEmail_whenAlreadyVerified_throwsConflictException")
+        void verifyEmail_whenAlreadyVerified_throwsConflictException() {
+            testUser.setEmailVerified(true);
+            VerifyEmailRequest request = new VerifyEmailRequest();
+            request.setEmail(testEmail);
+            request.setCode("123456");
+
+            given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
+
+            assertThatThrownBy(() -> authService.verifyEmail(request))
+                    .isInstanceOf(ConflictException.class)
+                    .hasMessage("Email is already verified");
+        }
+
+        @Test
+        @DisplayName("resendVerification_whenUnverifiedAndOutsideCooldown_issuesNewCode")
+        void resendVerification_whenUnverifiedAndOutsideCooldown_issuesNewCode() {
+            testUser.setEmailVerified(false);
+            VerificationToken oldToken = VerificationToken.builder()
+                    .createdAt(Instant.now().minusSeconds(90))
+                    .build();
+
+            ResendVerificationRequest request = new ResendVerificationRequest();
+            request.setEmail(testEmail);
+
+            given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
+            given(verificationTokenRepository.findTopByUserIdOrderByCreatedAtDesc(1L)).willReturn(Optional.of(oldToken));
+            given(verificationTokenRepository.countByUserIdAndCreatedAtAfter(eq(1L), any(Instant.class))).willReturn(1L);
+
+            authService.resendVerification(request);
+
+            verify(verificationTokenRepository).supersedeActive(eq(1L), any(Instant.class));
+            verify(verificationTokenRepository).save(any(VerificationToken.class));
+            verify(eventPublisher).publishEvent(any(VerificationEmailEvent.class));
+        }
+
+        @Test
+        @DisplayName("resendVerification_whenWithinCooldown_doesNotIssueNewCode")
+        void resendVerification_whenWithinCooldown_doesNotIssueNewCode() {
+            testUser.setEmailVerified(false);
+            VerificationToken recentToken = VerificationToken.builder()
+                    .createdAt(Instant.now().minusSeconds(15))
+                    .build();
+
+            ResendVerificationRequest request = new ResendVerificationRequest();
+            request.setEmail(testEmail);
+
+            given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
+            given(verificationTokenRepository.findTopByUserIdOrderByCreatedAtDesc(1L)).willReturn(Optional.of(recentToken));
+
+            authService.resendVerification(request);
+
+            verify(verificationTokenRepository, never()).save(any());
+            verify(eventPublisher, never()).publishEvent(any());
+        }
+
+        @Test
+        @DisplayName("resendVerification_whenUserNotFound_completesSilently")
+        void resendVerification_whenUserNotFound_completesSilently() {
+            ResendVerificationRequest request = new ResendVerificationRequest();
+            request.setEmail("unknown@example.com");
+
+            given(userRepository.findByEmail("unknown@example.com")).willReturn(Optional.empty());
+
+            authService.resendVerification(request);
+
+            verify(verificationTokenRepository, never()).save(any());
+            verify(eventPublisher, never()).publishEvent(any());
+        }
+    }
+}

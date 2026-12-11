@@ -1,7 +1,7 @@
 package com.just.AiAutomationTranslater.translatorservice.vocabulary.entity;
 
-import com.just.AiAutomationTranslater.translatorservice.auth_user.entity.User;
-import com.just.AiAutomationTranslater.translatorservice.enums.LanguageTarget;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
+import com.just.AiAutomationTranslater.translatorservice.enums.Language;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -47,11 +47,11 @@ public class Term {
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
-    private LanguageTarget sourceLanguage;
+    private Language sourceLanguage;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
-    private LanguageTarget targetLanguage;
+    private Language targetLanguage;
 
     public void addTermDefinition(TermDefinition d) {
         termDefinitions.add(d);

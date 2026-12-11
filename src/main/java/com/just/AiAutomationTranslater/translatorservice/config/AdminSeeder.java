@@ -1,12 +1,13 @@
 package com.just.AiAutomationTranslater.translatorservice.config;
 
-import com.just.AiAutomationTranslater.translatorservice.auth_user.entity.User;
-import com.just.AiAutomationTranslater.translatorservice.auth_user.repository.UserRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
 import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
 import com.just.AiAutomationTranslater.translatorservice.role.repository.RoleRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.NonNull;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
@@ -37,7 +38,7 @@ public class AdminSeeder implements ApplicationRunner {
 
 
     @Override
-    public void run(ApplicationArguments args) throws Exception {
+    public void run(@NonNull ApplicationArguments args) {
         if(adminEmail.isBlank() || adminPassword.isBlank()) return;
 
         String email = adminEmail.trim().toLowerCase(Locale.ROOT);
@@ -53,6 +54,7 @@ public class AdminSeeder implements ApplicationRunner {
                 .username(adminUsername)
                 .email(email)
                 .password(passwordEncoder.encode(adminPassword))
+                .emailVerified(true)
                 .roles(new HashSet<>(Set.of(adminRole, userRole)))
                 .build();
 

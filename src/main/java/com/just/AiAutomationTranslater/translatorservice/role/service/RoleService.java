@@ -1,16 +1,15 @@
 package com.just.AiAutomationTranslater.translatorservice.role.service;
 
-import com.just.AiAutomationTranslater.translatorservice.res.Response;
 import com.just.AiAutomationTranslater.translatorservice.role.dto.RoleDTO;
 
 import java.util.List;
 
 public interface RoleService {
 
-    Response<RoleDTO> createRole(RoleDTO roleDTO);
-    Response<RoleDTO> updateRole(Long id,RoleDTO roleDTO);
-    Response<Void> deleteRole(Long id);
-    Response<RoleDTO> getRoleById(Long id);
-    Response<RoleDTO> getRoleByName(String name);
-    Response<List<RoleDTO>> getAllRoles();
+    RoleDTO createRole(RoleDTO roleDTO);
+    RoleDTO updateRole(Long id, RoleDTO roleDTO);
+    void deleteRole(Long id);
+    RoleDTO getRoleById(Long id);
+    RoleDTO getRoleByName(String name);
+    List<RoleDTO> getAllRoles();
 }

@@ -1,6 +1,6 @@
 package com.just.AiAutomationTranslater.translatorservice.translation.dto;
 
-import com.just.AiAutomationTranslater.translatorservice.enums.LanguageTarget;
+import com.just.AiAutomationTranslater.translatorservice.enums.Language;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -17,8 +17,8 @@ public class TranslateRequest {
     private String termWord;
 
     @NotNull(message = "source language is required")
-    private LanguageTarget sourceLanguage;
+    private Language sourceLanguage;
 
     @NotNull(message = "target language is required")
-    private LanguageTarget targetLanguage;
+    private Language targetLanguage;
 }

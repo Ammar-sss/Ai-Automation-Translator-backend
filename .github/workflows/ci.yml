@@ -32,7 +32,6 @@ jobs:
       ADMIN_USERNAME: ci_admin
       ADMIN_EMAIL: ci_admin@example.com
       ADMIN_PASSWORD: ci_admin_password
-      N8N_SECRET: ci_n8n_secret
 
     steps:
       - uses: actions/checkout@v7

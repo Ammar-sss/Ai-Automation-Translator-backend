@@ -8,6 +8,9 @@ RUN mvn -q clean package -DskipTests
 
 # ---- Run stage ----
 FROM eclipse-temurin:25-jre
+RUN apt-get update \
+ && apt-get install -y --only-upgrade libc6 libc-bin libc-gconv-modules-extra locales \
+ && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 RUN useradd -r appuser
 COPY --from=build /app/target/*.jar app.jar

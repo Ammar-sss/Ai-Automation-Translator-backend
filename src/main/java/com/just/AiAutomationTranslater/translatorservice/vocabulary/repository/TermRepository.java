@@ -1,6 +1,6 @@
 package com.just.AiAutomationTranslater.translatorservice.vocabulary.repository;
 
-import com.just.AiAutomationTranslater.translatorservice.enums.LanguageTarget;
+import com.just.AiAutomationTranslater.translatorservice.enums.Language;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.Term;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -17,13 +17,6 @@ public interface TermRepository extends JpaRepository<Term, Long> {
     @EntityGraph(attributePaths = {"termDefinitions"})
     Optional<Term> findByIdAndUserId(Long id, Long userId);
 
-    Optional<Term> findByTermWordAndUserId(String term, Long userId);
-
-    boolean existsByTermWordAndUserId(String wordTerm, Long userId);
-
     boolean existsByTermWordAndUserIdAndSourceLanguageAndTargetLanguage(
-            String termWord, Long userId, LanguageTarget source, LanguageTarget target);
-
-    Optional<Term> findByTermWordAndUserIdAndSourceLanguageAndTargetLanguage(
-            String termWord, Long userId, LanguageTarget source, LanguageTarget target);
+            String termWord, Long userId, Language source, Language target);
 }

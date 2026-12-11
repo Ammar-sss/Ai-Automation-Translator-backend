@@ -20,7 +20,8 @@ public class TranslateController {
     private final TranslationService translationService;
 
     @PostMapping
-    ResponseEntity<Response<AiResponse>> translate(@Valid @RequestBody TranslateRequest request){
-        return ResponseEntity.ok(translationService.translate(request));
+    ResponseEntity<Response<AiResponse>> translate(@Valid @RequestBody TranslateRequest request) {
+        AiResponse result = translationService.translate(request);
+        return ResponseEntity.ok(Response.ok(result, "Translation successful"));
     }
 }

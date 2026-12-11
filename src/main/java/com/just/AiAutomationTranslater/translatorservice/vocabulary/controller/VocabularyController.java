@@ -22,23 +22,27 @@ public class VocabularyController {
 
     @PostMapping
     public ResponseEntity<Response<TermDTO>> confirmTermSave(@Valid @RequestBody SaveTermRequest request) {
-        return ResponseEntity.ok(vocabularyService.confirmTermSave(request));
+        TermDTO termDTO = vocabularyService.confirmTermSave(request);
+        return ResponseEntity.ok(Response.ok(termDTO, "Term saved successfully"));
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<Response<TermDTO>> getTermById(@Valid @PathVariable Long id) {
-        return ResponseEntity.ok(vocabularyService.getTermById(id));
+        TermDTO termDTO = vocabularyService.getTermById(id);
+        return ResponseEntity.ok(Response.ok(termDTO, "Term retrieved successfully by id"));
     }
 
     @GetMapping
     public ResponseEntity<Response<Page<TermDTO>>> getAllTerms(
             @PageableDefault(size = 20, sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
-        return ResponseEntity.ok(vocabularyService.getAllTerms(pageable));
+        Page<TermDTO> termDTO = vocabularyService.getAllTerms(pageable);
+        return ResponseEntity.ok(Response.ok(termDTO, "All Term retrieved successfully"));
     }
 
     @DeleteMapping("/{id}")
     public ResponseEntity<Response<Void>> deleteTermById(@Valid @PathVariable Long id) {
-        return ResponseEntity.ok(vocabularyService.deleteTermById(id));
+        vocabularyService.deleteTermById(id);
+        return ResponseEntity.ok(Response.message(200, "Term deleted successfully by id"));
     }
 }
 
