@@ -21,43 +21,37 @@ public class RoleController {
 
     @PostMapping
     public ResponseEntity<Response<RoleDTO>> createRole(@Valid @RequestBody RoleDTO roleDTO) {
-
-        Response<RoleDTO> response = roleService.createRole(roleDTO);
-        return ResponseEntity.status(response.getStatusCode()).body(response);
+        RoleDTO result = roleService.createRole(roleDTO);
+        return ResponseEntity.status(201).body(Response.created(result, "Role created successfully"));
     }
 
     @PutMapping("/{id}")
     public ResponseEntity<Response<RoleDTO>> updateRole(@PathVariable Long id, @Valid @RequestBody RoleDTO roleDTO) {
-
-        Response<RoleDTO> response = roleService.updateRole(id,roleDTO);
-        return ResponseEntity.status(response.getStatusCode()).body(response);
+        RoleDTO result = roleService.updateRole(id, roleDTO);
+        return ResponseEntity.ok(Response.ok(result, "Role updated successfully"));
     }
 
     @DeleteMapping("/{id}")
     public ResponseEntity<Response<Void>> deleteRole(@PathVariable Long id) {
-
-        Response<Void> response = roleService.deleteRole(id);
-        return ResponseEntity.status(response.getStatusCode()).body(response);
+        roleService.deleteRole(id);
+        return ResponseEntity.ok(Response.message(200, "Role deleted successfully by id"));
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<Response<RoleDTO>> getRoleById(@PathVariable Long id) {
-
-        Response<RoleDTO> response = roleService.getRoleById(id);
-        return ResponseEntity.status(response.getStatusCode()).body(response);
+        RoleDTO result = roleService.getRoleById(id);
+        return ResponseEntity.ok(Response.ok(result, "Role retrieved successfully by id"));
     }
 
     @GetMapping("/name/{name}")
     public ResponseEntity<Response<RoleDTO>> getRoleByName(@PathVariable String name) {
-
-        Response<RoleDTO> response = roleService.getRoleByName(name);
-        return ResponseEntity.status(response.getStatusCode()).body(response);
+        RoleDTO result = roleService.getRoleByName(name);
+        return ResponseEntity.ok(Response.ok(result, "Role retrieved successfully by role name"));
     }
 
     @GetMapping
     public ResponseEntity<Response<List<RoleDTO>>> getAllRoles() {
-
-        Response<List<RoleDTO>> response = roleService.getAllRoles();
-        return ResponseEntity.status(response.getStatusCode()).body(response);
+        List<RoleDTO> result = roleService.getAllRoles();
+        return ResponseEntity.ok(Response.ok(result, "Roles retrieved successfully"));
     }
 }

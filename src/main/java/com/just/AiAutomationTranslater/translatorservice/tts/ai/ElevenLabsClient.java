@@ -1,6 +1,6 @@
 package com.just.AiAutomationTranslater.translatorservice.tts.ai;
 
-import com.just.AiAutomationTranslater.translatorservice.exceptions.TranslationAiException;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.TtsException;
 import com.just.AiAutomationTranslater.translatorservice.tts.dto.ElevenLabsPayload;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -62,7 +62,7 @@ public class ElevenLabsClient implements TtsAiClient {
                     .body(byte[].class);
         } catch (Exception e) {
             log.error("ElevenLabs TTS request failed for voice: {}", voiceId, e);
-            throw new TranslationAiException("Speech synthesis temporarily unavailable");
+            throw new TtsException("Speech synthesis temporarily unavailable");
         }
     }
 }

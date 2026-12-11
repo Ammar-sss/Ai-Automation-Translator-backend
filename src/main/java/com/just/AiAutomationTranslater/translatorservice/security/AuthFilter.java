@@ -2,7 +2,6 @@ package com.just.AiAutomationTranslater.translatorservice.security;
 
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.just.AiAutomationTranslater.translatorservice.exceptions.CustomAuthenticationEntryPoint;
 import com.just.AiAutomationTranslater.translatorservice.res.Response;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
@@ -21,6 +20,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -35,7 +35,7 @@ import java.util.Arrays;
 public class AuthFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
-    private final CustomUserServiceDetails customUserServiceDetails;
+    private final UserDetailsService usersServiceDetails;
     private final CustomAuthenticationEntryPoint customAuthenticationEntryPoint;
     private final ObjectMapper objectMapper;
 
@@ -51,7 +51,7 @@ public class AuthFilter extends OncePerRequestFilter {
                     throw new BadCredentialsException("Token has no subject");
                 }
 
-                UserDetails userDetails = customUserServiceDetails.loadUserByUsername(email);
+                UserDetails userDetails = usersServiceDetails.loadUserByUsername(email);
                 if (!userDetails.isEnabled()) {                             // finally checks the switch
                     throw new DisabledException("Account disabled");
                 }

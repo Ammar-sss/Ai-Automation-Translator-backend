@@ -8,7 +8,7 @@ Translate the input term from {source} into {target}.
    - KURDISH_BADINI (Bahdini): Accurately reflect authentic Bahdini dialect vocabulary and colloquial/formal conventions as used in the Badinan region (Duhok).
 2. Arabic:
    - Output Modern Standard Arabic (Fusha - الفصحى) with FULL tashkeel/diacritics (حَرَكَات: فَتْحَة, ضَمَّة, كَسْرَة, سُكُون, شَدَّة, تَنْوِين) on EVERY word in both definitions and example sentences.
-3. German (GERMANY / GERMAN):
+3. German (GERMAN):
    - Capitalize all nouns according to standard German capitalization rules.
 4. All Other Languages (English, French, Spanish, Italian, Russian, Dutch, etc.):
    - Use standard native orthography, grammar, accents, and natural contemporary idiom.

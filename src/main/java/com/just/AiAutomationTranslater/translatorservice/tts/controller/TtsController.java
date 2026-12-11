@@ -1,6 +1,6 @@
 package com.just.AiAutomationTranslater.translatorservice.tts.controller;
 
-import com.just.AiAutomationTranslater.translatorservice.enums.LanguageTarget;
+import com.just.AiAutomationTranslater.translatorservice.enums.Language;
 import com.just.AiAutomationTranslater.translatorservice.tts.dto.TtsRequest;
 import com.just.AiAutomationTranslater.translatorservice.tts.service.TtsService;
 import jakarta.validation.Valid;
@@ -35,7 +35,7 @@ public class TtsController {
     @GetMapping(value = "/stream", produces = "audio/mpeg")
     public ResponseEntity<byte[]> stream(
             @RequestParam @NotBlank @Size(max = 1000) String text,
-            @RequestParam @NotNull LanguageTarget language,
+            @RequestParam @NotNull Language language,
             @RequestParam(required = false) @Size(max = 64) String voiceId) {
 
         TtsRequest request = new TtsRequest();
