@@ -60,7 +60,6 @@ jobs:
           trivyignores: .trivyignore
           timeout: 10m
           cache: true
-          skip-setup-trivy: 'true'
 
       # Needs a public repo or GitHub Advanced Security for code scanning.
       # Best effort: a missing licence must not fail the required check.
@@ -118,7 +117,6 @@ jobs:
           trivyignores: .trivyignore
           timeout: 10m
           cache: true
-          skip-setup-trivy: 'true'
 
       - name: Upload findings to the Security tab
         if: always()

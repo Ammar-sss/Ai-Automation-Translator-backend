@@ -3,14 +3,14 @@ package com.just.AiAutomationTranslater.translatorservice.authuser.service;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.UpdateUserProfile;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.UserDTO;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
-
-import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 public interface UserService {
 
     User getCurrentUser();
     UserDTO getProfile();
-    List<UserDTO> getAllUsers();
+    Page<UserDTO> getAllUsers(Pageable pageable);
     UserDTO getUserById(long id);
     UserDTO getUserByEmail(String email);
     UserDTO updateProfile(UpdateUserProfile updateUserProfile);

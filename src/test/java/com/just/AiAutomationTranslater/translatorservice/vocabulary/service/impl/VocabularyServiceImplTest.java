@@ -1,0 +1,209 @@
+package com.just.AiAutomationTranslater.translatorservice.vocabulary.service.impl;
+
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
+import com.just.AiAutomationTranslater.translatorservice.authuser.service.UserService;
+import com.just.AiAutomationTranslater.translatorservice.enums.Language;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.ConflictException;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
+import com.just.AiAutomationTranslater.translatorservice.vocabulary.dto.SaveTermRequest;
+import com.just.AiAutomationTranslater.translatorservice.vocabulary.dto.TermDTO;
+import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.Example;
+import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.ExampleDefinition;
+import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.Term;
+import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.TermDefinition;
+import com.just.AiAutomationTranslater.translatorservice.vocabulary.repository.TermRepository;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.modelmapper.ModelMapper;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+
+@ExtendWith(MockitoExtension.class)
+class VocabularyServiceImplTest {
+
+    private static final Long USER_ID = 17L;
+
+    @Mock
+    private TermRepository termRepository;
+
+    @Mock
+    private ModelMapper modelMapper;
+
+    @Mock
+    private UserService userService;
+
+    @InjectMocks
+    private VocabularyServiceImpl vocabularyService;
+
+    @Test
+    void getTermById_returnsOnlyTermOwnedByCurrentUser() {
+        User user = currentUser();
+        Term term = term("hello", user);
+        TermDTO expected = termDTO("hello");
+        given(userService.getCurrentUser()).willReturn(user);
+        given(termRepository.findByIdAndUserId(8L, USER_ID)).willReturn(Optional.of(term));
+        given(modelMapper.map(term, TermDTO.class)).willReturn(expected);
+
+        TermDTO result = vocabularyService.getTermById(8L);
+
+        assertThat(result).isSameAs(expected);
+        verify(termRepository).findByIdAndUserId(8L, USER_ID);
+    }
+
+    @Test
+    void getTermById_throwsNotFoundWhenTermDoesNotBelongToCurrentUser() {
+        given(userService.getCurrentUser()).willReturn(currentUser());
+        given(termRepository.findByIdAndUserId(8L, USER_ID)).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> vocabularyService.getTermById(8L))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessage("Term not found");
+
+        verify(modelMapper, never()).map(any(Term.class), any());
+    }
+
+    @Test
+    void getAllTerms_usesCurrentUserAndMapsPageContent() {
+        User user = currentUser();
+        Pageable pageable = PageRequest.of(1, 10);
+        Term term = term("hello", user);
+        TermDTO expected = termDTO("hello");
+        given(userService.getCurrentUser()).willReturn(user);
+        given(termRepository.findAllByUserId(USER_ID, pageable))
+                .willReturn(new PageImpl<>(List.of(term), pageable, 11));
+        given(modelMapper.map(term, TermDTO.class)).willReturn(expected);
+
+        Page<TermDTO> result = vocabularyService.getAllTerms(pageable);
+
+        assertThat(result.getContent()).containsExactly(expected);
+        assertThat(result.getTotalElements()).isEqualTo(11);
+        verify(termRepository).findAllByUserId(USER_ID, pageable);
+    }
+
+    @Test
+    void deleteTermById_deletesOwnedTerm() {
+        User user = currentUser();
+        Term term = term("hello", user);
+        given(userService.getCurrentUser()).willReturn(user);
+        given(termRepository.findByIdAndUserId(8L, USER_ID)).willReturn(Optional.of(term));
+
+        vocabularyService.deleteTermById(8L);
+
+        verify(termRepository).delete(term);
+    }
+
+    @Test
+    void deleteTermById_doesNotDeleteTermNotOwnedByCurrentUser() {
+        given(userService.getCurrentUser()).willReturn(currentUser());
+        given(termRepository.findByIdAndUserId(8L, USER_ID)).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> vocabularyService.deleteTermById(8L))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessage("Term not found");
+
+        verify(termRepository, never()).delete(any(Term.class));
+    }
+
+    @Test
+    void confirmTermSave_rejectsDuplicateForCurrentUserAndLanguagePair() {
+        User user = currentUser();
+        SaveTermRequest request = saveRequest();
+        given(userService.getCurrentUser()).willReturn(user);
+        given(termRepository.existsByTermWordAndUserIdAndSourceLanguageAndTargetLanguage(
+                "hello", USER_ID, Language.ENGLISH, Language.FRENCH)).willReturn(true);
+
+        assertThatThrownBy(() -> vocabularyService.confirmTermSave(request))
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("Term already exists for this language pair");
+
+        verify(termRepository, never()).save(any(Term.class));
+        verify(modelMapper, never()).map(any(Term.class), any());
+    }
+
+    @Test
+    void confirmTermSave_persistsTermAndItsDefinitionsAndExampleData() {
+        User user = currentUser();
+        SaveTermRequest request = saveRequest();
+        TermDTO expected = termDTO("hello");
+        given(userService.getCurrentUser()).willReturn(user);
+        given(termRepository.existsByTermWordAndUserIdAndSourceLanguageAndTargetLanguage(
+                "hello", USER_ID, Language.ENGLISH, Language.FRENCH)).willReturn(false);
+        given(termRepository.save(any(Term.class))).willAnswer(invocation -> invocation.getArgument(0));
+        given(modelMapper.map(any(Term.class), org.mockito.ArgumentMatchers.eq(TermDTO.class)))
+                .willReturn(expected);
+
+        TermDTO result = vocabularyService.confirmTermSave(request);
+
+        ArgumentCaptor<Term> termCaptor = ArgumentCaptor.forClass(Term.class);
+        verify(termRepository).save(termCaptor.capture());
+        Term saved = termCaptor.getValue();
+        assertThat(result).isSameAs(expected);
+        assertThat(saved.getTermWord()).isEqualTo("hello");
+        assertThat(saved.getSourceLanguage()).isEqualTo(Language.ENGLISH);
+        assertThat(saved.getTargetLanguage()).isEqualTo(Language.FRENCH);
+        assertThat(saved.getUser()).isSameAs(user);
+        assertThat(saved.getTermDefinitions())
+                .extracting(TermDefinition::getWordDefinition)
+                .containsExactlyInAnyOrder("greeting", "salutation");
+        assertThat(saved.getTermDefinitions()).allSatisfy(definition ->
+                assertThat(definition.getTerm()).isSameAs(saved));
+        assertThat(saved.getTermExamples())
+                .extracting(Example::getExampleSentence)
+                .containsExactly("hello there");
+        assertThat(saved.getTermExamples()).allSatisfy(example ->
+                assertThat(example.getTerm()).isSameAs(saved));
+        assertThat(saved.getExampleDefinitions())
+                .extracting(ExampleDefinition::getExampleDefinition)
+                .containsExactly("bonjour");
+        assertThat(saved.getExampleDefinitions()).allSatisfy(definition ->
+                assertThat(definition.getTerm()).isSameAs(saved));
+    }
+
+    private User currentUser() {
+        return User.builder().id(USER_ID).build();
+    }
+
+    private Term term(String termWord, User user) {
+        return Term.builder()
+                .id(8L)
+                .termWord(termWord)
+                .sourceLanguage(Language.ENGLISH)
+                .targetLanguage(Language.FRENCH)
+                .user(user)
+                .build();
+    }
+
+    private SaveTermRequest saveRequest() {
+        SaveTermRequest request = new SaveTermRequest();
+        request.setTermWord("hello");
+        request.setSourceLanguage(Language.ENGLISH);
+        request.setTargetLanguage(Language.FRENCH);
+        request.setTermDefinitions(Set.of("greeting", "salutation"));
+        request.setExampleSentence("hello there");
+        request.setExampleDefinition("bonjour");
+        return request;
+    }
+
+    private TermDTO termDTO(String termWord) {
+        TermDTO dto = new TermDTO();
+        dto.setTermWord(termWord);
+        return dto;
+    }
+}

@@ -4,11 +4,11 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.dto.UserDTO;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.UserService;
 import com.just.AiAutomationTranslater.translatorservice.res.Response;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.List;
 
 @RestController
 @RequiredArgsConstructor
@@ -19,8 +19,8 @@ public class AdminController {
     private final UserService userService;
 
     @GetMapping("/all")
-    public ResponseEntity<Response<List<UserDTO>>> getAllUsers(){
-        List<UserDTO> users = userService.getAllUsers();
+    public ResponseEntity<Response<Page<UserDTO>>> getAllUsers(Pageable pageable){
+        Page<UserDTO> users = userService.getAllUsers(pageable);
         return ResponseEntity.ok(Response.ok(users, "All users retrieved successfully"));
     }
 

@@ -1,0 +1,141 @@
+package com.just.AiAutomationTranslater.translatorservice.authuser.service.impl;
+
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.ResendVerificationRequest;
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.VerifyEmailRequest;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.VerificationToken;
+import com.just.AiAutomationTranslater.translatorservice.authuser.event.VerificationEmailEvent;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.VerificationTokenRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.service.EmailVerificationService;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
+import com.just.AiAutomationTranslater.translatorservice.security.VerificationCodeHasher;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Locale;
+
+@Service
+@RequiredArgsConstructor
+@Slf4j
+@Transactional
+public class EmailVerificationServiceImpl implements EmailVerificationService {
+
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final long RESEND_COOLDOWN_SECONDS = 60;
+
+    private final UserRepository userRepository;
+    private final VerificationTokenRepository verificationTokenRepository;
+    private final ApplicationEventPublisher eventPublisher;
+    private final VerificationCodeHasher verificationCodeHasher;
+
+    @Value("${app.verification.code-expiration-minutes:3}")
+    private long codeExpirationMinutes;
+
+    @Value("${app.verification.max-attempts:5}")
+    private int maxVerificationAttempts;
+
+    @Value("${app.verification.max-codes-per-day:10}")
+    private int maxCodesPerDay;
+
+    @Override
+    @Transactional(noRollbackFor = UnauthorizedAccessException.class)
+    public void verifyEmail(VerifyEmailRequest request) {
+        String normalizedEmail = normalize(request.getEmail());
+        User user = userRepository.findByEmail(normalizedEmail)
+                .orElseThrow(() -> new UnauthorizedAccessException("Invalid or expired verification code"));
+
+        if (user.isEmailVerified()) {
+            throw new UnauthorizedAccessException("Invalid or expired verification code");
+        }
+
+        VerificationToken token = verificationTokenRepository.findTopByUserIdOrderByCreatedAtDesc(user.getId())
+                .orElseThrow(() -> new UnauthorizedAccessException("Invalid or expired verification code"));
+
+        if (token.isUsed() || token.isExpired()) {
+            throw new UnauthorizedAccessException("Invalid or expired verification code");
+        }
+
+        if (verificationTokenRepository.incrementAttempts(token.getId(), maxVerificationAttempts) == 0) {
+            throw new UnauthorizedAccessException("Invalid or expired verification code");
+        }
+
+        String candidateHash = verificationCodeHasher.hash(user.getId(), request.getCode());
+        boolean matches = MessageDigest.isEqual(
+                candidateHash.getBytes(StandardCharsets.UTF_8),
+                token.getTokenHash().getBytes(StandardCharsets.UTF_8));
+
+        if (!matches) {
+            throw new UnauthorizedAccessException("Invalid or expired verification code");
+        }
+
+        if (verificationTokenRepository.markUsed(token.getId(), Instant.now()) == 0) {
+            throw new UnauthorizedAccessException("Invalid or expired verification code");
+        }
+
+        user.setEmailVerified(true);
+        userRepository.save(user);
+    }
+
+    @Override
+    public void resendVerification(ResendVerificationRequest request) {
+        String normalizedEmail = normalize(request.getEmail());
+        if (normalizedEmail == null) {
+            return;
+        }
+
+        userRepository.findByEmail(normalizedEmail).ifPresent(user -> {
+            if (user.isEmailVerified()) {
+                return;
+            }
+
+            boolean inCooldown = verificationTokenRepository.findTopByUserIdOrderByCreatedAtDesc(user.getId())
+                    .map(token -> token.getCreatedAt().isAfter(
+                            Instant.now().minusSeconds(RESEND_COOLDOWN_SECONDS)))
+                    .orElse(false);
+            if (!inCooldown) {
+                issueVerificationCode(user);
+            }
+        });
+    }
+
+    @Override
+    public boolean isDailyCapReached(User user) {
+        long issued = verificationTokenRepository.countByUserIdAndCreatedAtAfter(
+                user.getId(), Instant.now().minus(Duration.ofHours(24)));
+        return issued >= maxCodesPerDay;
+    }
+
+    @Override
+    public void issueVerificationCode(User user) {
+        if (isDailyCapReached(user)) {
+            log.warn("Verification code cap reached for userId={}", user.getId());
+            return;
+        }
+
+        verificationTokenRepository.supersedeActive(user.getId(), Instant.now());
+        String code = String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
+        String tokenHash = verificationCodeHasher.hash(user.getId(), code);
+
+        VerificationToken token = VerificationToken.builder()
+                .tokenHash(tokenHash)
+                .user(user)
+                .expiresAt(Instant.now().plus(Duration.ofMinutes(codeExpirationMinutes)))
+                .build();
+        verificationTokenRepository.save(token);
+        eventPublisher.publishEvent(new VerificationEmailEvent(user.getEmail(), user.getUsername(), code));
+    }
+
+    private static String normalize(String email) {
+        return email == null ? null : email.trim().toLowerCase(Locale.ROOT);
+    }
+}

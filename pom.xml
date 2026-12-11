@@ -197,17 +197,16 @@
 			<artifactId>caffeine</artifactId>
 		</dependency>
 
-		<!-- For java 17+ -->
-		<dependency>
-			<groupId>com.bucket4j</groupId>
-			<artifactId>bucket4j_jdk17-core</artifactId>
-			<version>8.23.0</version>
-		</dependency>
-
 		<dependency>
 			<groupId>uk.gov.nationalarchives</groupId>
 			<artifactId>utf8-validator</artifactId>
 			<version>1.2</version>
+		</dependency>
+
+		<dependency>
+			<groupId>redis.clients</groupId>
+			<artifactId>jedis</artifactId>
+			<version>8.1.0</version>
 		</dependency>
 
 		<dependency>
