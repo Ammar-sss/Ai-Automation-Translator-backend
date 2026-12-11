@@ -218,7 +218,10 @@ public class AuthServiceImpl implements AuthService {
 
             // 4. Token reuse detection
             if (storedToken.isRevoked()) {
-                refreshTokenRepository.revokeAllByUserEmail(storedToken.getUserEmail());
+                boolean justRotated = storedToken.getReplacedByToken() != null
+                        && storedToken.getRevokedDate() != null
+                        && storedToken.getRevokedDate().isAfter(Instant.now().minusSeconds(10));
+                if (!justRotated) refreshTokenRepository.revokeAllByUserEmail(storedToken.getUserEmail());
                 throw new UnauthorizedAccessException("Revoked token reused. Session terminated.");
             }
 
