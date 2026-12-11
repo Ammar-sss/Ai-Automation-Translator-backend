@@ -27,7 +27,11 @@ jobs:
       DB_URL: jdbc:postgresql://localhost:5432/translatorservice_db
       DB_USERNAME: postgres
       DB_PASSWORD: ci_password
-      JWT_SECRET: ${{ secrets.JWT_SECRET }}
+      # Dummy test values: CI needs no real credentials, and secrets are empty on fork PRs.
+      # JWT_SECRET is Base64 of 36 bytes (>= 32 required for HS256).
+      JWT_SECRET: YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh
+      GEMINI_API_KEY: ci_dummy_gemini_key
+      ELEVENLABS_API_KEY: ci_dummy_elevenlabs_key
       ADMIN_USERNAME: ci_admin
       ADMIN_EMAIL: ci_admin@example.com
       ADMIN_PASSWORD: ci_admin_password

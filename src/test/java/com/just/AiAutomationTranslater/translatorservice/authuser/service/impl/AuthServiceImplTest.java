@@ -34,6 +34,8 @@ import org.modelmapper.ModelMapper;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.HashSet;
@@ -74,6 +76,9 @@ class AuthServiceImplTest {
 
     @Mock
     private ModelMapper modelMapper;
+
+    @Mock
+    private TransactionTemplate transactionTemplate;
 
     @InjectMocks
     private AuthServiceImpl authService;
@@ -132,6 +137,8 @@ class AuthServiceImplTest {
         validRegisterRequest.setUsername("testuser");
         validRegisterRequest.setEmail(testEmail);
         validRegisterRequest.setPassword(testPassword);
+        lenient().when(transactionTemplate.execute(any()))
+                .thenAnswer(inv -> ((TransactionCallback<?>) inv.getArgument(0)).doInTransaction(null));
     }
 
     @Test
@@ -293,43 +300,25 @@ class AuthServiceImplTest {
             assertThat(response).isNotNull();
 
             verify(userRepository).save(userCaptor.capture());
+            verify(userRepository).resetExpiredLock(eq(1L), any(Instant.class));
             User savedUser = userCaptor.getValue();
             assertThat(savedUser.getFailedAttempts()).isZero();
             assertThat(savedUser.getLockUntil()).isNull();
         }
 
         @Test
-        @DisplayName("login_whenInvalidPassword_incrementsFailedAttemptsAndLocksAfter5")
-        void login_whenInvalidPassword_incrementsFailedAttemptsAndLocksAfter5() {
-            // Arrange
+        @DisplayName("login_whenInvalidPassword_incrementsFailedAttemptsAndTriesToLock")
+        void login_whenInvalidPassword_incrementsFailedAttemptsAndTriesToLock() {
             given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
             given(passwordEncoder.matches(testPassword, testUser.getPassword())).willReturn(false);
 
-            // Act & Assert - First 4 attempts
-            for (int i = 1; i <= 4; i++) {
-                assertThatThrownBy(() -> authService.login(validLoginRequest))
-                        .isInstanceOf(UnauthorizedAccessException.class)
-                        .hasMessage("Invalid email or password");
-
-                verify(userRepository, org.mockito.Mockito.times(i)).save(userCaptor.capture());
-                List<User> allSavedUsers = userCaptor.getAllValues();
-                User savedUser = allSavedUsers.getLast();
-                assertThat(savedUser.getFailedAttempts()).isEqualTo(i);
-                assertThat(savedUser.getLockUntil()).isNull();
-            }
-
-            // 5th attempt - should lock account
             assertThatThrownBy(() -> authService.login(validLoginRequest))
                     .isInstanceOf(UnauthorizedAccessException.class)
                     .hasMessage("Invalid email or password");
 
-            verify(userRepository, org.mockito.Mockito.times(5)).save(userCaptor.capture());
-            List<User> allSavedUsers = userCaptor.getAllValues();
-            User savedUser = allSavedUsers.getLast();
-            assertThat(savedUser.getFailedAttempts()).isEqualTo(5);
-            assertThat(savedUser.getLockUntil()).isNotNull();
-            assertThat(savedUser.getLockUntil()).isAfter(Instant.now());
-            assertThat(savedUser.getLockUntil()).isBeforeOrEqualTo(Instant.now().plusSeconds(900));
+            verify(userRepository).incrementFailedAttempts(eq(1L), any(Instant.class));
+            verify(userRepository).lockIfTooManyAttempts(eq(1L), eq(5), any(Instant.class));
+            verify(userRepository, never()).save(any());
         }
 
         @Test
@@ -437,6 +426,7 @@ class AuthServiceImplTest {
                     .hasMessage("Email already exists");
 
             verify(userRepository).findByEmail(testEmail.toLowerCase());
+            verify(passwordEncoder).encode(testPassword);   // new: hashing now happens first
             verifyNoMoreInteractions(userRepository, roleRepository, passwordEncoder, modelMapper);
         }
 
@@ -562,6 +552,8 @@ class AuthServiceImplTest {
             given(jwtService.getAccessTokenExpirationSeconds()).willReturn(900L);
             given(jwtService.getRefreshTokenExpirationSeconds()).willReturn(2592000L);
             given(modelMapper.map(any(User.class), eq(UserDTO.class))).willReturn(new UserDTO());
+            given(refreshTokenRepository.revokeIfActive(eq(hashedRefreshToken), any(Instant.class), eq(hashedNewRefreshToken)))
+                    .willReturn(1);
 
             // Act
             LoginResponse response = authService.refreshToken(testRefreshToken);
@@ -571,15 +563,9 @@ class AuthServiceImplTest {
             assertThat(response.getToken()).isEqualTo(newAccessToken);
             assertThat(response.getRefreshToken()).isEqualTo(newRefreshToken);
 
-            verify(refreshTokenRepository, org.mockito.Mockito.times(2)).save(refreshTokenCaptor.capture());
-            List<RefreshToken> allSavedTokens = refreshTokenCaptor.getAllValues();
-
-            RefreshToken savedOldToken = allSavedTokens.getFirst();
-            assertThat(savedOldToken.isRevoked()).isTrue();
-            assertThat(savedOldToken.getRevokedDate()).isNotNull();
-            assertThat(savedOldToken.getReplacedByToken()).isEqualTo(hashedNewRefreshToken);
-
-            RefreshToken savedNewToken = allSavedTokens.get(1);
+            verify(refreshTokenRepository).revokeIfActive(eq(hashedRefreshToken), any(Instant.class), eq(hashedNewRefreshToken));
+            verify(refreshTokenRepository).save(refreshTokenCaptor.capture());   // only the NEW token is saved now
+            RefreshToken savedNewToken = refreshTokenCaptor.getValue();
             assertThat(savedNewToken.getToken()).isEqualTo(hashedNewRefreshToken);
             assertThat(savedNewToken.getUserEmail()).isEqualTo(testEmail);
             assertThat(savedNewToken.isRevoked()).isFalse();
@@ -621,6 +607,32 @@ class AuthServiceImplTest {
             assertThatThrownBy(() -> authService.refreshToken(testRefreshToken))
                     .isInstanceOf(UnauthorizedAccessException.class)
                     .hasMessage("Token subject mismatch");
+        }
+        @Test
+        @DisplayName("refreshToken_whenTokenAlreadyRotatedByAnotherRequest_revokesAllAndThrows")
+        void refreshToken_whenTokenAlreadyRotatedByAnotherRequest_revokesAllAndThrows() {
+            Claims claims = org.mockito.Mockito.mock(Claims.class);
+            given(claims.getSubject()).willReturn(testEmail);
+            given(jwtService.parseRefreshClaims(testRefreshToken)).willReturn(claims);
+
+            RefreshToken storedToken = RefreshToken.builder()
+                    .token(hashedRefreshToken)
+                    .userEmail(testEmail)
+                    .expiryDate(Instant.now().plusSeconds(3600))
+                    .revoked(false)
+                    .build();
+            given(refreshTokenRepository.findByToken(hashedRefreshToken)).willReturn(Optional.of(storedToken));
+            given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
+            given(jwtService.generateRefreshToken(testEmail)).willReturn("new-refresh-token");
+            given(refreshTokenRepository.revokeIfActive(eq(hashedRefreshToken), any(Instant.class), anyString()))
+                    .willReturn(0);   // another request won the race
+
+            assertThatThrownBy(() -> authService.refreshToken(testRefreshToken))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Revoked token reused. Session terminated.");
+
+            verify(refreshTokenRepository).revokeAllByUserEmail(testEmail);
+            verify(refreshTokenRepository, never()).save(any());
         }
 
         @Test

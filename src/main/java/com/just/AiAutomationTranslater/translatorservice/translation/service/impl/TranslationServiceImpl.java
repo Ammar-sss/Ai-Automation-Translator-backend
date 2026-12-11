@@ -17,12 +17,8 @@ public class TranslationServiceImpl implements TranslationService{
 
     @Override
     public AiResponse translate(TranslateRequest request) {
-
-
-        String requestedTerm = request.getTermWord().trim().toLowerCase();
-
         TranslateRequest aiRequest = new TranslateRequest();
-        aiRequest.setTermWord(requestedTerm);
+        aiRequest.setTermWord(request.getTermWord().trim());
         aiRequest.setSourceLanguage(request.getSourceLanguage());
         aiRequest.setTargetLanguage(request.getTargetLanguage());
 

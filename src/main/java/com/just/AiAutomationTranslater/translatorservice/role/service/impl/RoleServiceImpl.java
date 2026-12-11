@@ -23,13 +23,17 @@ public class RoleServiceImpl implements RoleService {
     private final RoleRepository roleRepository;
     private final ModelMapper modelMapper;
 
+    private static boolean isSystemRole(String name) {
+        return "USER".equalsIgnoreCase(name) || "ADMIN".equalsIgnoreCase(name);
+    }
+
     @Override
     @Transactional
     public RoleDTO createRole(RoleDTO roleDTO) {
 
         log.info("Create role: {}", roleDTO.getRoleName());
 
-        if (roleRepository.existsByRoleName(roleDTO.getRoleName())) {
+        if (isSystemRole(roleDTO.getRoleName()) || roleRepository.existsByRoleName(roleDTO.getRoleName())) {
             throw new ConflictException("Role already exists");
         }
 
@@ -49,13 +53,22 @@ public class RoleServiceImpl implements RoleService {
         Role existingRole = roleRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException("Role not found"));
 
+        if (isSystemRole(existingRole.getRoleName())
+                && !existingRole.getRoleName().equals(roleDTO.getRoleName())) {
+            throw new ConflictException("System roles (ADMIN, USER) cannot be renamed");
+        }
+
+        if (isSystemRole(roleDTO.getRoleName()) && !isSystemRole(existingRole.getRoleName())) {
+            throw new ConflictException("System role names are reserved");
+        }
+
         roleRepository.findByRoleName(roleDTO.getRoleName())
                 .filter(role -> !role.getId().equals(id))
                 .ifPresent(_ -> {
                     throw new ConflictException("Role name already exists");
                 });
 
-        existingRole.setRoleName(roleDTO.getRoleName());
+        existingRole.setRoleName(roleDTO.getRoleName().trim());
         Role saved = roleRepository.save(existingRole);
         return modelMapper.map(saved, RoleDTO.class);
     }
@@ -68,8 +81,7 @@ public class RoleServiceImpl implements RoleService {
 
         Role currentRole = roleRepository.findById(id).orElseThrow(() -> new NotFoundException("Role Not Found"));
 
-        String name = currentRole.getRoleName();
-        if ("USER".equalsIgnoreCase(name) || "ADMIN".equalsIgnoreCase(name)) {
+        if (isSystemRole(currentRole.getRoleName())) {
             throw new ConflictException("System roles (ADMIN, USER) cannot be deleted");
         }
 

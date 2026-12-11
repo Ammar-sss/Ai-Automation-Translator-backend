@@ -13,7 +13,7 @@ Flutter to spring
 public class TranslateRequest {
 
     @NotBlank(message = "term is required")
-    @Size(min = 1, max = 500)
+    @Size(max = 255, message = "term must be at most 255 characters")
     private String termWord;
 
     @NotNull(message = "source language is required")

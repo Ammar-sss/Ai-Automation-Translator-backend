@@ -54,8 +54,9 @@ public class ElevenLabsClient implements TtsAiClient {
                         .build())
                 .build();
 
+        byte[] audio;
         try {
-            return restClient.post()
+            audio = restClient.post()
                     .uri("/text-to-speech/{voiceId}?output_format=mp3_44100_128", voiceId)
                     .contentType(MediaType.APPLICATION_JSON)
                     .accept(MediaType.valueOf("audio/mpeg"))
@@ -66,5 +67,11 @@ public class ElevenLabsClient implements TtsAiClient {
             log.error("ElevenLabs TTS request failed for voice: {}", voiceId, e);
             throw new TtsException("Speech synthesis temporarily unavailable");
         }
+
+        if (audio == null || audio.length == 0) {
+            log.error("ElevenLabs returned empty audio for voice: {}", voiceId);
+            throw new TtsException("Speech synthesis temporarily unavailable");
+        }
+        return audio;
     }
 }

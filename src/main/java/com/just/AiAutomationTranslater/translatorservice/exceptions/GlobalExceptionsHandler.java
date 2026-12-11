@@ -4,9 +4,12 @@ import com.just.AiAutomationTranslater.translatorservice.res.Response;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -48,10 +51,33 @@ public class GlobalExceptionsHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Response<Void>> handleAllUnknownExceptions(Exception ex) {
+        if (ex instanceof ErrorResponse errorResponse) {
+            return handleFrameworkError(errorResponse, ex);
+        }
 
         log.error("Unexpected error", ex);
 
         return buildResponseEntity(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred. Please try again later.");
+    }
+
+    private ResponseEntity<Response<Void>> handleFrameworkError(ErrorResponse errorResponse, Exception ex) {
+        HttpStatusCode status = errorResponse.getStatusCode();
+        if (status.is5xxServerError()) {
+            log.error("Framework error", ex);
+        } else {
+            log.warn("Request rejected: {}", ex.getMessage());
+        }
+
+        String detail = errorResponse.getBody().getDetail();
+        Response<Void> body = Response.<Void>builder()
+                .statusCode(status.value())
+                .message(detail != null ? detail : "Request could not be processed")
+                .build();
+
+        return ResponseEntity.status(status)
+                .headers(errorResponse.getHeaders())   // e.g. Accept on 415
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body);
     }
 
     @ExceptionHandler(NotFoundException.class)
@@ -60,10 +86,8 @@ public class GlobalExceptionsHandler {
     }
 
     @ExceptionHandler({
-            HttpMessageNotReadableException.class,
             IllegalArgumentException.class,
             HandlerMethodValidationException.class,
-            MethodArgumentTypeMismatchException.class,
             MissingServletRequestParameterException.class,
             BadRequestException.class
     })
@@ -101,6 +125,23 @@ public class GlobalExceptionsHandler {
     @ExceptionHandler({TranslationAiException.class, TtsException.class})
     public ResponseEntity<Response<Void>> handleExternalAiException(RuntimeException ex) {
         return buildResponseEntity(HttpStatus.BAD_GATEWAY, ex.getMessage());
+    }
+
+    @ExceptionHandler(UnrecognizedTermException.class)
+    public ResponseEntity<Response<Void>> handleUnrecognizedTerm(UnrecognizedTermException ex) {
+        return buildResponseEntity(HttpStatus.UNPROCESSABLE_CONTENT, ex.getMessage());
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<Response<Void>> handleUnreadableBody(HttpMessageNotReadableException ex) {
+        log.warn("Unreadable request body: {}", ex.getMessage());
+        return buildResponseEntity(HttpStatus.BAD_REQUEST, "Malformed or invalid request body");
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<Response<Void>> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
+        log.warn("Invalid value for parameter '{}': {}", ex.getName(), ex.getMessage());
+        return buildResponseEntity(HttpStatus.BAD_REQUEST, "Invalid value for parameter '" + ex.getName() + "'");
     }
 
 }

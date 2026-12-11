@@ -3,6 +3,7 @@ package com.just.AiAutomationTranslater.translatorservice.tts.dto;
 import com.just.AiAutomationTranslater.translatorservice.enums.Language;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -16,5 +17,6 @@ public class TtsRequest {
     private Language language;
 
     // Optional: Flutter can override the default voice if needed
+    @Pattern(regexp = "[A-Za-z0-9]{1,64}", message = "Invalid voice id")
     private String voiceId;
 }
