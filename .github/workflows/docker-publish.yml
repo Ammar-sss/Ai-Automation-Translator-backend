@@ -85,7 +85,6 @@ jobs:
           trivyignores: .trivyignore
           timeout: 10m
           cache: true
-          skip-setup-trivy: 'true'
 
       # Best effort: needs a public repo or GitHub Advanced Security.
       - name: Upload findings to the Security tab
