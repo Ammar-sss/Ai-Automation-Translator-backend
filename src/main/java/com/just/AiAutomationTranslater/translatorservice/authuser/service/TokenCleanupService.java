@@ -32,9 +32,8 @@ public class TokenCleanupService {
     public void deleteExpiredTokens() {
         Instant now = Instant.now();
         long deletedRefreshCount = refreshTokenRepository.deleteByExpiryDateBefore(now);
-        // TokenCleanupService
         long deletedVerificationCount =
-                verificationTokenRepository.deleteOlderThan(now.minus(Duration.ofHours(25)));
+                verificationTokenRepository.deleteExpiredBefore(now.minus(Duration.ofHours(24)));
         if (deletedRefreshCount > 0 || deletedVerificationCount > 0) {
             log.info("Cleaned up {} expired refresh tokens and {} expired/used verification tokens",
                     deletedRefreshCount, deletedVerificationCount);

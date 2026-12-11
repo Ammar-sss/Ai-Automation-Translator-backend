@@ -124,6 +124,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if (path.equals("/api/v1/auth/login")
                 || path.equals("/api/v1/auth/register")
                 || path.equals("/api/v1/auth/refresh")
+                || path.equals("/api/v1/auth/logout")
                 || path.equals("/api/v1/auth/verify-email")
                 || path.equals("/api/v1/auth/resend-verification")) {
             String key = "auth:" + getClientIp(request) + ":" + path;

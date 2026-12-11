@@ -21,8 +21,8 @@ public interface VerificationTokenRepository extends JpaRepository<VerificationT
     long countByUserIdAndCreatedAtAfter(Long userId, Instant since);
 
     @Modifying
-    @Query("delete from VerificationToken t where t.createdAt < :cutoff")
-    int deleteOlderThan(@Param("cutoff") Instant cutoff);
+    @Query("delete from VerificationToken t where t.expiresAt < :cutoff")
+    int deleteExpiredBefore(@Param("cutoff") Instant cutoff);
 
     @Modifying(flushAutomatically = true)
     @Query("""

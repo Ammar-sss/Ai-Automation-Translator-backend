@@ -18,7 +18,7 @@ public class MailAsyncConfig {
         executor.setMaxPoolSize(4);
         executor.setQueueCapacity(500);
         executor.setWaitForTasksToCompleteOnShutdown(true);
-        executor.setAwaitTerminationSeconds(30);
+        executor.setAwaitTerminationSeconds(20);
         // Never throw on overflow: the publisher runs in the request thread's
         // after-commit callback, and a thrown rejection would 500 a registration
         // that already committed. Drop, log and count instead.
