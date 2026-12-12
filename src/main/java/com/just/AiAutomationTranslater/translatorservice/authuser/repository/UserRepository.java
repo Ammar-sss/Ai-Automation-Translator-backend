@@ -10,6 +10,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 @Repository
@@ -20,6 +21,15 @@ public interface UserRepository extends JpaRepository<User,Long> {
     Optional<User> findByEmail(String email);
 
     boolean existsByEmail(String email);
+
+    boolean existsByRoles_Id(Long roleId);
+
+    @Query("""
+        select count(distinct u.id)
+          from User u join u.roles r
+         where r.id in :roleIds and u.enabled = true
+        """)
+    long countEnabledUsersWithAnyRole(@Param("roleIds") List<Long> roleIds);
 
     @Transactional
     @Modifying

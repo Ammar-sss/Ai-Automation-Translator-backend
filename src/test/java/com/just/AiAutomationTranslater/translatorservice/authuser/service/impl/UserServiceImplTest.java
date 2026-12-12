@@ -4,6 +4,12 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.dto.UserDTO;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.security.AuthUser;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.ConflictException;
+import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
+import com.just.AiAutomationTranslater.translatorservice.role.repository.RoleRepository;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -16,10 +22,15 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
@@ -37,8 +48,31 @@ class UserServiceImplTest {
     @Mock
     private RefreshTokenRepository refreshTokenRepository;
 
+    @Mock
+    private RoleRepository roleRepository;
+
     @InjectMocks
     private UserServiceImpl userService;
+
+    private User currentUser;
+
+    @BeforeEach
+    void authenticateCurrentUser() {
+        Role userRole = Role.builder().id(2L).roleName("USER").build();
+        currentUser = User.builder()
+                .id(10L)
+                .email("current@example.com")
+                .roles(Set.of(userRole))
+                .build();
+        AuthUser principal = AuthUser.builder().user(currentUser).build();
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(principal, "test", principal.getAuthorities()));
+    }
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
 
     @Test
     void getAllUsers_capsPageSizeAndUsesStableSort() {
@@ -56,5 +90,58 @@ class UserServiceImplTest {
         assertThat(pageableCaptor.getValue().getSort()).isEqualTo(Sort.by(Sort.Order.asc("id")));
         assertThat(result.getContent()).containsExactly(dto);
         verify(userRepository, never()).findAll();
+    }
+
+    @Test
+    void deleteUserById_rejectsDeletingCurrentUser() {
+        given(userRepository.findById(10L)).willReturn(Optional.of(currentUser));
+
+        assertThatThrownBy(() -> userService.deleteUserByID(10L))
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("Administrators cannot delete their own account");
+
+        verify(refreshTokenRepository, never()).deleteByUserEmail(any());
+        verify(userRepository, never()).deleteUserById(10L);
+    }
+
+    @Test
+    void deleteUserById_rejectsDeletingLastEnabledAdmin() {
+        Role adminRole = Role.builder().id(1L).roleName("ADMIN").build();
+        User lastAdmin = User.builder()
+                .id(20L)
+                .email("last-admin@example.com")
+                .enabled(true)
+                .roles(Set.of(adminRole))
+                .build();
+        given(userRepository.findById(20L)).willReturn(Optional.of(lastAdmin));
+        given(roleRepository.findAdminRolesForUpdate()).willReturn(List.of(adminRole));
+        given(userRepository.countEnabledUsersWithAnyRole(List.of(1L))).willReturn(1L);
+
+        assertThatThrownBy(() -> userService.deleteUserByID(20L))
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("Cannot delete the last enabled administrator");
+
+        verify(roleRepository).findAdminRolesForUpdate();
+        verify(refreshTokenRepository, never()).deleteByUserEmail(any());
+        verify(userRepository, never()).deleteUserById(20L);
+    }
+
+    @Test
+    void deleteUserById_allowsDeletingAnAdminWhenAnotherEnabledAdminRemains() {
+        Role adminRole = Role.builder().id(1L).roleName("ADMIN").build();
+        User otherAdmin = User.builder()
+                .id(20L)
+                .email("other-admin@example.com")
+                .enabled(true)
+                .roles(Set.of(adminRole))
+                .build();
+        given(userRepository.findById(20L)).willReturn(Optional.of(otherAdmin));
+        given(roleRepository.findAdminRolesForUpdate()).willReturn(List.of(adminRole));
+        given(userRepository.countEnabledUsersWithAnyRole(List.of(1L))).willReturn(2L);
+
+        userService.deleteUserByID(20L);
+
+        verify(refreshTokenRepository).deleteByUserEmail("other-admin@example.com");
+        verify(userRepository).deleteUserById(20L);
     }
 }

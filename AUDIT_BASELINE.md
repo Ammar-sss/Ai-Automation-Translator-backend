@@ -1,13 +1,13 @@
 # Project Audit Baseline (`translatorservice`)
-- **Last Updated:** Part 2: Error handling, input validation, and resilience (fixes applied; focused tests passed)
-- **Stack Verified:** Java 25, Spring Boot 4.1.2, PostgreSQL + Flyway, Spring Data Redis (Lettuce), Caffeine, Spring AI (Google GenAI), JJWT 0.13.0, JavaMailSender
+- **Last Updated:** I-9 admin and role-deletion safeguards implemented; focused tests pass
+- **Stack Declared:** Java 25, Spring Boot 4.1.2, PostgreSQL + Flyway, Spring Data Redis (Lettuce), Caffeine, Spring AI (Google GenAI), JJWT 0.13.0, JavaMailSender
 
-**Usage rule:** Items marked PASS are verified. Do not re-audit them unless the named source file has changed. Mark fixes `[x]` after implementation and verification.
+**Usage rule:** Items marked PASS have verified evidence below. Keep environment-gated checks explicitly marked pending; re-audit when a relevant source file, dependency, or runtime configuration changes.
 
 ## 1. Audit Scorecard
 | Audit Part | Status (PASS/WARN/FAIL) | Open Critical Issues | Notes |
 | :--- | :--- | :--- | :--- |
-| Part 1: Startup & Functional Health | PASS | None | Critical startup and prompt issues fixed; focused tests pass. Full context/Docker-image validation remains for CI with Postgres, Redis, and JDK 25. |
+| Part 1: Startup & Functional Health | PASS | None | Startup and prompt fixes are implemented; CI tests pass. The remaining failed gate is Trivy; its glibc/Guava remediations are applied, with rescan confirmation pending. |
 | Part 2: Error handling, input validation, resilience | PASS (with accepted tradeoffs) | None | Error envelope retained for compatibility; Redis stays fail-closed to preserve distributed quotas. |
 | Part 3: Test coverage & CI/CD | NOT STARTED | n/a | |
 
@@ -15,7 +15,7 @@
 - **Bean wiring:** No circular dependencies (`SecurityConfig` → `AuthFilter`/`RateLimitFilter`/handlers; `AuthServiceImpl` and `AdminSeeder` → `PasswordEncoder`). Constructor injection is used except `@Value` fields in `EmailService`, `AdminSeeder`, `TtsServiceImpl`, `SpringAiTranslationClient`.
 - **Profiles:** `spring.profiles.active` defaults to `prod`. `show-sql` and web DEBUG logging exist only in `application-dev.properties`. `spring.docker.compose.enabled=false`. CORS origins are env-driven (`CORS_ALLOWED_ORIGINS`), no credentials.
 - **Fail-fast config (intended):** `DB_*`, `JWT_SECRET`, `VERIFICATION_HMAC_SECRET`, `GEMINI_API_KEY` have no defaults. `JwtService` (`Keys.hmacShaKeyFor`) and `VerificationCodeHasher` (>= 32 bytes) reject weak secrets at construction.
-- **Flyway/JPA:** `ddl-auto=validate`. V1–V6 verified against entities (types, names, FKs, NOT NULL, indexes). Flyway uses `DB_*` by default and supports optional `FLYWAY_DB_*` direct connection settings. V5 partial unique index can race to a 409 on concurrent code issue (low).
+- **Flyway/JPA:** `ddl-auto=validate`. V1–V6 verified against entities (types, names, FKs, NOT NULL, indexes); V7 changes `user_roles.role_id` to `ON DELETE RESTRICT` (CI migration validation pending). Flyway uses `DB_*` by default and supports optional `FLYWAY_DB_*` direct connection settings. V5 partial unique index can race to a 409 on concurrent code issue (low).
 - **Security chain:** One `SecurityFilterChain`, no HTML controllers (Thymeleaf is email-only). Stateless sessions, CSRF disabled (bearer API, no cookies). `AuthFilter` runs before `UsernamePasswordAuthenticationFilter`, `RateLimitFilter` after `AuthFilter`; both auto-registrations disabled. `AuthFilter.shouldNotFilter` skips public POST paths. Malformed token → 401, DB failure → 503 + `Retry-After`.
 - **CORS/rate limits:** Rate-limit responses set `Retry-After`; successful limited responses set `X-Rate-Limit-Remaining`. Both headers are exposed to allowed browser origins.
 - **JJWT 0.13:** Non-deprecated `Jwts.parser().verifyWith().requireIssuer().build().parseSignedClaims()`. Separate issuers for access (`translator-service`) and refresh (`translator-service-refresh`). Refresh tokens stored as SHA-256, rotation via `revokeIfActive`, reuse revokes all sessions.
@@ -71,12 +71,13 @@ Page responses use Spring Data's stable `PagedModel` format (`content` with pagi
 - [x] **F-17** Duplicate TTS cache annotation removed.
 - [x] **I-5** Spring Boot Actuator Redis health integration is available through the Redis starter.
 - [x] **F-12** Flyway uses the application DB settings by default, with optional direct `FLYWAY_DB_*` overrides.
-- [x] **F-13** Docker and Compose health checks use readiness; production readiness checks DB and Redis. Docker/Trivy image validation could not run locally because the Docker daemon is unavailable.
+- [x] **F-13** Docker and Compose health checks use readiness; production readiness checks DB and Redis.
 - [x] **F-14** Real `ModelMapper` mapping tests added, including the nested term-definition field mapping.
 - [x] **F-15** Stable Spring Data page serialization enabled and covered by a JSON-shape test. **Client change:** pagination metadata is now nested under `page` for vocabulary and admin page responses.
 - [x] **I-2** CORS exposes `Retry-After` and `X-Rate-Limit-Remaining`.
-- [x] **I-6** Translation term control characters are rejected; unused UTF-8-validator and Guava dependencies removed.
+- [x] **I-6** Translation term control characters are rejected; unused direct UTF-8-validator and Guava dependencies were removed. The transitive Guava dependency from Google GenAI is pinned to the Trivy-fixed `33.7.2-android`, verified in the resolved dependency tree and packaged JAR.
 - [x] **I-8** Concurrent duplicate-email registration race no longer reveals a 409; unrelated data-integrity failures still surface.
+- [x] **I-9 (partial)** Admin accounts cannot delete themselves or the last enabled administrator; custom roles assigned to users cannot be deleted.
 
 ### Reviewed Part 2 tradeoffs
 - [x] **I-1** Redis outage remains fail-closed (503); no per-instance fallback was added because it would bypass distributed quotas across replicas.
@@ -86,5 +87,9 @@ Page responses use Spring Data's stable `PagedModel` format (`content` with pagi
 ### `[ ]` Open: fix drafted in Part 1, pending apply and confirmation
 None.
 
-### `[ ]` Open: informational, no fix drafted (candidates for Part 2)
-- [ ] **I-9** Minor contract nits: `UserController`/`AdminController` messages say "by id"; `@Valid` on `@PathVariable` is a no-op; `/tts/stream` is not streaming; no self/last-admin delete guard; deleting a custom role cascades silently off users.
+### `[ ]` Pending validation
+- [ ] **Trivy follow-up** The runtime image upgrades `libc-bin`/`libc6`; both CI image builds use a per-run cache-buster. Docker could not run locally, so confirm the next CI image scan reports no HIGH/CRITICAL findings before marking this complete.
+- [ ] **V7 migration** Confirm the role-FK restriction migration applies successfully against PostgreSQL in CI.
+
+### `[ ]` Open follow-ups (out of scope of Parts 1–2)
+- [ ] **I-9 (remaining)** Minor contract nits: `UserController`/`AdminController` messages say "by id"; `@Valid` on `@PathVariable` is a no-op; `/tts/stream` is not streaming.

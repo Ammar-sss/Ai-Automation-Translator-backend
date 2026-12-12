@@ -1,5 +1,6 @@
 package com.just.AiAutomationTranslater.translatorservice.role.service.impl;
 
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.ConflictException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
 import com.just.AiAutomationTranslater.translatorservice.role.dto.RoleDTO;
@@ -21,10 +22,14 @@ import java.util.List;
 public class RoleServiceImpl implements RoleService {
 
     private final RoleRepository roleRepository;
+    private final UserRepository userRepository;
     private final ModelMapper modelMapper;
 
     private static boolean isSystemRole(String name) {
-        return "USER".equalsIgnoreCase(name) || "ADMIN".equalsIgnoreCase(name);
+        return "USER".equalsIgnoreCase(name)
+                || "ADMIN".equalsIgnoreCase(name)
+                || "ROLE_USER".equalsIgnoreCase(name)
+                || "ROLE_ADMIN".equalsIgnoreCase(name);
     }
 
     @Override
@@ -55,7 +60,7 @@ public class RoleServiceImpl implements RoleService {
 
         if (isSystemRole(existingRole.getRoleName())
                 && !existingRole.getRoleName().equals(roleDTO.getRoleName())) {
-            throw new ConflictException("System roles (ADMIN, USER) cannot be renamed");
+            throw new ConflictException("System roles cannot be renamed");
         }
 
         if (isSystemRole(roleDTO.getRoleName()) && !isSystemRole(existingRole.getRoleName())) {
@@ -82,7 +87,11 @@ public class RoleServiceImpl implements RoleService {
         Role currentRole = roleRepository.findById(id).orElseThrow(() -> new NotFoundException("Role Not Found"));
 
         if (isSystemRole(currentRole.getRoleName())) {
-            throw new ConflictException("System roles (ADMIN, USER) cannot be deleted");
+            throw new ConflictException("System roles cannot be deleted");
+        }
+
+        if (userRepository.existsByRoles_Id(currentRole.getId())) {
+            throw new ConflictException("Role assigned to users cannot be deleted");
         }
 
         roleRepository.delete(currentRole);

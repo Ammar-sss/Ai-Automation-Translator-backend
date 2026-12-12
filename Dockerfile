@@ -8,7 +8,10 @@ RUN mvn -q clean package -DskipTests
 
 # ---- Run stage ----
 FROM eclipse-temurin:25-jre
-RUN apt-get update \
+ARG IMAGE_APT_CACHEBUST
+RUN printf 'Refreshing runtime OS packages: %s\n' "$IMAGE_APT_CACHEBUST" \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends --only-upgrade libc-bin libc6 \
  && apt-get install -y --no-install-recommends curl \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
