@@ -2,6 +2,8 @@ package com.just.AiAutomationTranslater.translatorservice.vocabulary.entity;
 
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.OnDelete;
+import org.hibernate.annotations.OnDeleteAction;
 
 @Getter
 @Setter
@@ -19,6 +21,7 @@ public class Example {
     @Column(nullable = false)
     private String exampleSentence;
 
+    @OnDelete(action = OnDeleteAction.CASCADE)
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "term_id",nullable = false)
     private Term term;

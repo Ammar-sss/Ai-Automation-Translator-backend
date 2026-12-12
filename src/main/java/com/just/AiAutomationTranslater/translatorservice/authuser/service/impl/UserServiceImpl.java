@@ -13,7 +13,6 @@ import com.just.AiAutomationTranslater.translatorservice.exceptions.Unauthorized
 import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
 import com.just.AiAutomationTranslater.translatorservice.role.repository.RoleRepository;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.modelmapper.ModelMapper;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -24,6 +23,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -31,7 +31,6 @@ import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
-@Slf4j
 public class UserServiceImpl implements UserService {
 
     private static final int MAX_ADMIN_PAGE_SIZE = 100;
@@ -62,7 +61,7 @@ public class UserServiceImpl implements UserService {
     @Override
     @Transactional(readOnly = true)
     public Page<UserDTO> getAllUsers(Pageable pageable) {
-        int pageSize = Math.max(1, Math.min(pageable.getPageSize(), MAX_ADMIN_PAGE_SIZE));
+        int pageSize = Math.clamp(pageable.getPageSize(), 1, MAX_ADMIN_PAGE_SIZE);
         Pageable boundedPage = PageRequest.of(
                 pageable.getPageNumber(),
                 pageSize,
@@ -125,37 +124,33 @@ public class UserServiceImpl implements UserService {
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException("User not found"));
 
-        if (!user.isEnabled()){
+        if (userRepository.disableIfEnabled(id) == 0) {
             throw new ConflictException("User already deActivate");
         }
-
-        user.setEnabled(false);
+        refreshTokenRepository.revokeAllByUserEmail(user.getEmail(), Instant.now());
     }
 
     @Override
+    @Transactional
     public void activateUserByID(long id) {
-        User user = userRepository.findById(id)
+        userRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException("User not found"));
 
-        if (user.isEnabled()){
+        if (userRepository.enableIfDisabled(id) == 0) {
             throw new ConflictException("User already activate");
         }
-
-        user.setEnabled(true);
-        userRepository.save(user);
     }
 
     @Override
+    @Transactional
     public void deActivateUserByEmail(String email) {
         User user = userRepository.findByEmail(normalize(email))
                 .orElseThrow(() -> new NotFoundException("User not found"));
 
-        if (!user.isEnabled()) {
+        if (userRepository.disableIfEnabled(user.getId()) == 0) {
             throw new ConflictException("User already deActivate");
         }
-
-        user.setEnabled(false);
-        userRepository.save(user);
+        refreshTokenRepository.revokeAllByUserEmail(user.getEmail(), Instant.now());
     }
 
     private void deleteAccount(User user) {

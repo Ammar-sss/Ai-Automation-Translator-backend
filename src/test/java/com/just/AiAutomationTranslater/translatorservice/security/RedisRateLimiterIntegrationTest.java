@@ -38,10 +38,13 @@ class RedisRateLimiterIntegrationTest {
             assertThat(secondInstance.consumeToken(tokenKey, 1, Duration.ofMinutes(1)).allowed()).isFalse();
             assertThat(firstInstance.consumeDaily(dailyKey, 1).allowed()).isTrue();
             assertThat(secondInstance.consumeDaily(dailyKey, 1).allowed()).isFalse();
-            redisTemplate.delete(tokenKey);
-            redisTemplate.delete(dailyKey);
         } finally {
-            connectionFactory.destroy();
+            try {
+                redisTemplate.delete(tokenKey);
+                redisTemplate.delete(dailyKey);
+            } finally {
+                connectionFactory.destroy();
+            }
         }
     }
 }

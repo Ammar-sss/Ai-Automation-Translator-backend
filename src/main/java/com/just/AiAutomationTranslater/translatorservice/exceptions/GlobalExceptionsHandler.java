@@ -2,12 +2,16 @@ package com.just.AiAutomationTranslater.translatorservice.exceptions;
 
 import com.just.AiAutomationTranslater.translatorservice.res.Response;
 import lombok.extern.slf4j.Slf4j;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -26,12 +30,12 @@ import java.util.stream.Collectors;
 public class GlobalExceptionsHandler {
 
     private ResponseEntity<Response<Void>> buildResponseEntity(HttpStatus status, String message) {
-        return ResponseEntity.status(status).body(
-                Response.<Void>builder()
+        return ResponseEntity.status(status)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Response.<Void>builder()
                         .statusCode(status.value())
                         .message(message)
-                        .build()
-        );
+                        .build());
     }
 
     @ExceptionHandler(AccessDeniedException.class)
@@ -86,7 +90,6 @@ public class GlobalExceptionsHandler {
     }
 
     @ExceptionHandler({
-            IllegalArgumentException.class,
             HandlerMethodValidationException.class,
             MissingServletRequestParameterException.class,
             BadRequestException.class
@@ -94,6 +97,12 @@ public class GlobalExceptionsHandler {
     public ResponseEntity<Response<Void>> handleBadRequestException(Exception ex) {
         log.warn("Bad request encountered: {}", ex.getMessage());
         return buildResponseEntity(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<Response<Void>> handleInvalidArgument() {
+        log.warn("Invalid request argument");
+        return buildResponseEntity(HttpStatus.BAD_REQUEST, "Invalid request");
     }
 
     @ExceptionHandler(UnauthorizedAccessException.class)
@@ -120,6 +129,29 @@ public class GlobalExceptionsHandler {
     public ResponseEntity<Response<Void>> handleDataIntegrity(DataIntegrityViolationException ex) {
         log.warn("Data integrity violation", ex);
         return buildResponseEntity(HttpStatus.CONFLICT, "Data conflicts with an existing record");
+    }
+
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ResponseEntity<Response<Void>> handleConstraintViolation(ConstraintViolationException ex) {
+        log.warn("Database constraint violation", ex);
+        return buildResponseEntity(HttpStatus.CONFLICT, "Data conflicts with an existing record");
+    }
+
+    @ExceptionHandler({
+            DataAccessResourceFailureException.class,
+            CannotCreateTransactionException.class,
+            QueryTimeoutException.class,
+            jakarta.persistence.QueryTimeoutException.class
+    })
+    public ResponseEntity<Response<Void>> handleDatabaseUnavailable(Exception ex) {
+        log.error("Database operation failed or timed out", ex);
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header("Retry-After", "1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Response.<Void>builder()
+                        .statusCode(HttpStatus.SERVICE_UNAVAILABLE.value())
+                        .message("Database temporarily unavailable. Please try again.")
+                        .build());
     }
 
     @ExceptionHandler({TranslationAiException.class, TtsException.class})

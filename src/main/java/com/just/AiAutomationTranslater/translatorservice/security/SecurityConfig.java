@@ -27,6 +27,7 @@ public class SecurityConfig {
 
     private final AuthFilter authFilter;
     private final RateLimitFilter rateLimitFilter;
+    private final ConcurrencyBulkheadFilter concurrencyBulkheadFilter;
     private final CustomAccessDenialHandler customAccessDenialHandler;
     private final CustomAuthenticationEntryPoint customAuthenticationEntryPoint;
 
@@ -66,7 +67,8 @@ public class SecurityConfig {
                         )
                 )
                 .addFilterBefore(authFilter, UsernamePasswordAuthenticationFilter.class)
-                .addFilterAfter(rateLimitFilter, AuthFilter.class);
+                .addFilterAfter(rateLimitFilter, AuthFilter.class)
+                .addFilterAfter(concurrencyBulkheadFilter, RateLimitFilter.class);
 
         return http.build();
     }
@@ -74,6 +76,14 @@ public class SecurityConfig {
     @Bean
     public FilterRegistrationBean<RateLimitFilter> rateLimitFilterRegistration(RateLimitFilter filter) {
         FilterRegistrationBean<RateLimitFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
+    @Bean
+    public FilterRegistrationBean<ConcurrencyBulkheadFilter> concurrencyBulkheadFilterRegistration(
+            ConcurrencyBulkheadFilter filter) {
+        FilterRegistrationBean<ConcurrencyBulkheadFilter> registration = new FilterRegistrationBean<>(filter);
         registration.setEnabled(false);
         return registration;
     }

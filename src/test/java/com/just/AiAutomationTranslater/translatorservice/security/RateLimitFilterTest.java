@@ -158,4 +158,29 @@ class RateLimitFilterTest {
                 eq("translatorservice:ratelimit:daily:translate:global"), eq(5000));
         org.assertj.core.api.Assertions.assertThat(filterChain.getRequest()).isNull();
     }
+
+    @Test
+    void healthChecksAreLocallyLimitedWithoutRedis() throws Exception {
+        RedisRateLimiter redisRateLimiter = mock(RedisRateLimiter.class);
+        RateLimitFilter filter = new RateLimitFilter(
+                new ObjectMapper(), redisRateLimiter, 300, 100, 5000, 2000, 20);
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setServletPath("/actuator/health/readiness");
+        request.setRemoteAddr("192.0.2.5");
+
+        for (int i = 0; i < 60; i++) {
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            filter.doFilter(request, response, new MockFilterChain());
+            assertEquals(200, response.getStatus());
+        }
+
+        MockHttpServletResponse rejectedResponse = new MockHttpServletResponse();
+        filter.doFilter(request, rejectedResponse, new MockFilterChain());
+
+        assertEquals(429, rejectedResponse.getStatus());
+        assertEquals("60", rejectedResponse.getHeader("Retry-After"));
+        verify(redisRateLimiter, never()).consumeToken(anyString(), org.mockito.ArgumentMatchers.anyInt(),
+                org.mockito.ArgumentMatchers.any(Duration.class));
+        verify(redisRateLimiter, never()).consumeDaily(anyString(), org.mockito.ArgumentMatchers.anyInt());
+    }
 }

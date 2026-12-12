@@ -99,7 +99,7 @@ public class RedisRateLimiter {
                     Long.parseLong(values.get(0).toString()) == 1,
                     Long.parseLong(values.get(1).toString()),
                     Long.parseLong(values.get(2).toString()));
-        } catch (DataAccessException e) {
+        } catch (DataAccessException | IllegalStateException | NumberFormatException e) {
             throw new RateLimitUnavailableException(e);
         }
     }

@@ -11,6 +11,7 @@ import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
 import com.just.AiAutomationTranslater.translatorservice.security.JwtService;
 import com.just.AiAutomationTranslater.translatorservice.security.TokenHasher;
 import io.jsonwebtoken.Claims;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -21,8 +22,17 @@ import org.modelmapper.ModelMapper;
 import org.springframework.dao.DataAccessResourceFailureException;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -32,6 +42,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
@@ -112,6 +123,142 @@ class RefreshTokenServiceImplTest {
         assertThat(response.getToken()).isEqualTo("new-access-token");
         assertThat(response.getRefreshToken()).isEqualTo("new-refresh-token");
         assertThat(response.getUser()).isSameAs(userDTO);
+    }
+
+    @Test
+    void refreshToken_whenConcurrentRequestAlreadyRotatedToken_doesNotRevokeOtherSessions() {
+        String oldToken = "old-refresh-token";
+        Claims claims = mock(Claims.class);
+        RefreshToken activeToken = RefreshToken.builder()
+                .token(TokenHasher.sha256(oldToken))
+                .userEmail("user@example.com")
+                .expiryDate(Instant.now().plusSeconds(600))
+                .build();
+        RefreshToken recentlyRotatedToken = RefreshToken.builder()
+                .token(TokenHasher.sha256(oldToken))
+                .userEmail("user@example.com")
+                .expiryDate(Instant.now().plusSeconds(600))
+                .revoked(true)
+                .revokedDate(Instant.now())
+                .replacedByToken(TokenHasher.sha256("winner-refresh-token"))
+                .build();
+        given(jwtService.parseRefreshClaims(oldToken)).willReturn(claims);
+        given(claims.getSubject()).willReturn("user@example.com");
+        given(refreshTokenRepository.findByToken(TokenHasher.sha256(oldToken)))
+                .willReturn(Optional.of(activeToken), Optional.of(recentlyRotatedToken));
+        given(userRepository.findByEmail("user@example.com")).willReturn(Optional.of(user()));
+        given(jwtService.generateRefreshToken("user@example.com")).willReturn("loser-refresh-token");
+        given(refreshTokenRepository.revokeIfActive(
+                eq(TokenHasher.sha256(oldToken)), any(Instant.class), eq(TokenHasher.sha256("loser-refresh-token"))))
+                .willReturn(0);
+
+        assertThatThrownBy(() -> refreshTokenService.refreshToken(oldToken))
+                .isInstanceOf(UnauthorizedAccessException.class)
+                .hasMessage("Revoked token reused. Session terminated.");
+
+        verify(refreshTokenRepository, never()).revokeAllByUserEmail(anyString(), any(Instant.class));
+        verify(refreshTokenRepository, never()).save(any(RefreshToken.class));
+    }
+
+    @Test
+    @DisplayName("Parallel refresh requests produce one rotation and preserve the winning session")
+    void refreshToken_parallelRequestsHaveOneWinnerWithoutRevokingSessions() throws Exception {
+        String oldToken = "parallel-refresh-token";
+        String hashedOldToken = TokenHasher.sha256(oldToken);
+        Claims claims = mock(Claims.class);
+        RefreshToken activeToken = RefreshToken.builder()
+                .token(hashedOldToken)
+                .userEmail("user@example.com")
+                .expiryDate(Instant.now().plusSeconds(600))
+                .build();
+        AtomicReference<RefreshToken> storedToken = new AtomicReference<>(activeToken);
+        AtomicInteger generatedTokenCount = new AtomicInteger();
+        CyclicBarrier rotationBarrier = new CyclicBarrier(2);
+
+        given(jwtService.parseRefreshClaims(oldToken)).willReturn(claims);
+        given(claims.getSubject()).willReturn("user@example.com");
+        given(refreshTokenRepository.findByToken(hashedOldToken))
+                .willAnswer(invocation -> Optional.of(storedToken.get()));
+        given(userRepository.findByEmail("user@example.com")).willReturn(Optional.of(user()));
+        given(jwtService.generateRefreshToken("user@example.com"))
+                .willAnswer(invocation -> "parallel-replacement-" + generatedTokenCount.incrementAndGet());
+        given(jwtService.generateAccessToken("user@example.com")).willReturn("parallel-access-token");
+        given(jwtService.getAccessTokenExpirationSeconds()).willReturn(900L);
+        given(jwtService.getRefreshTokenExpirationSeconds()).willReturn(3600L);
+        given(refreshTokenRepository.revokeIfActive(eq(hashedOldToken), any(Instant.class), anyString()))
+                .willAnswer(invocation -> {
+                    rotationBarrier.await(5, TimeUnit.SECONDS);
+                    RefreshToken rotatedToken = RefreshToken.builder()
+                            .token(hashedOldToken)
+                            .userEmail("user@example.com")
+                            .expiryDate(Instant.now().plusSeconds(600))
+                            .revoked(true)
+                            .revokedDate(Instant.now())
+                            .replacedByToken(invocation.getArgument(2))
+                            .build();
+                    return storedToken.compareAndSet(activeToken, rotatedToken) ? 1 : 0;
+                });
+
+        int successfulRotations = 0;
+        int rejectedRaces = 0;
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            List<Future<LoginResponse>> requests = List.of(
+                    executor.submit(() -> refreshTokenService.refreshToken(oldToken)),
+                    executor.submit(() -> refreshTokenService.refreshToken(oldToken)));
+
+            for (Future<LoginResponse> request : requests) {
+                try {
+                    assertThat(request.get(10, TimeUnit.SECONDS)).isNotNull();
+                    successfulRotations++;
+                } catch (ExecutionException exception) {
+                    assertThat(exception.getCause()).isInstanceOf(UnauthorizedAccessException.class);
+                    rejectedRaces++;
+                }
+            }
+        }
+
+        assertThat(successfulRotations).isEqualTo(1);
+        assertThat(rejectedRaces).isEqualTo(1);
+        assertThat(storedToken.get().isRevoked()).isTrue();
+        assertThat(storedToken.get().getReplacedByToken()).isIn(
+                TokenHasher.sha256("parallel-replacement-1"),
+                TokenHasher.sha256("parallel-replacement-2"));
+        verify(refreshTokenRepository, times(2))
+                .revokeIfActive(eq(hashedOldToken), any(Instant.class), anyString());
+        verify(refreshTokenRepository, never()).revokeAllByUserEmail(anyString(), any(Instant.class));
+    }
+
+    @Test
+    void refreshToken_whenConcurrentRotationWasOutsideGraceWindow_revokesAllSessions() {
+        String oldToken = "old-refresh-token";
+        Claims claims = mock(Claims.class);
+        RefreshToken activeToken = RefreshToken.builder()
+                .token(TokenHasher.sha256(oldToken))
+                .userEmail("user@example.com")
+                .expiryDate(Instant.now().plusSeconds(600))
+                .build();
+        RefreshToken staleRotatedToken = RefreshToken.builder()
+                .token(TokenHasher.sha256(oldToken))
+                .userEmail("user@example.com")
+                .expiryDate(Instant.now().plusSeconds(600))
+                .revoked(true)
+                .revokedDate(Instant.now().minusSeconds(30))
+                .replacedByToken(TokenHasher.sha256("winner-refresh-token"))
+                .build();
+        given(jwtService.parseRefreshClaims(oldToken)).willReturn(claims);
+        given(claims.getSubject()).willReturn("user@example.com");
+        given(refreshTokenRepository.findByToken(TokenHasher.sha256(oldToken)))
+                .willReturn(Optional.of(activeToken), Optional.of(staleRotatedToken));
+        given(userRepository.findByEmail("user@example.com")).willReturn(Optional.of(user()));
+        given(jwtService.generateRefreshToken("user@example.com")).willReturn("loser-refresh-token");
+        given(refreshTokenRepository.revokeIfActive(
+                eq(TokenHasher.sha256(oldToken)), any(Instant.class), eq(TokenHasher.sha256("loser-refresh-token"))))
+                .willReturn(0);
+
+        assertThatThrownBy(() -> refreshTokenService.refreshToken(oldToken))
+                .isInstanceOf(UnauthorizedAccessException.class);
+
+        verify(refreshTokenRepository).revokeAllByUserEmail(eq("user@example.com"), any(Instant.class));
     }
 
     @Test

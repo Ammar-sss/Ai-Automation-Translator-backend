@@ -15,14 +15,14 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long
     Optional<RefreshToken> findByToken(String token);
 
     @Modifying
-    @Query("update RefreshToken t set t.revoked = true, t.revokedDate = CURRENT_TIMESTAMP where t.userEmail = :email and t.revoked = false")
-    void revokeAllByUserEmail(String email);
+    @Query("update RefreshToken t set t.revoked = true, t.revokedDate = :now where t.userEmail = :email and t.revoked = false")
+    void revokeAllByUserEmail(@Param("email") String email, @Param("now") Instant now);
 
     @Modifying
     @Query("delete from RefreshToken t where t.expiryDate < :expiryDate")
     int deleteByExpiryDateBefore(Instant expiryDate);
 
-    @Modifying
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("""
         update RefreshToken t
            set t.revoked = true, t.revokedDate = :now, t.replacedByToken = :replacedBy

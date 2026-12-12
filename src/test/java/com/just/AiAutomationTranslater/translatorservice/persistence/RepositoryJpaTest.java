@@ -1,0 +1,137 @@
+package com.just.AiAutomationTranslater.translatorservice.persistence;
+
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.RefreshToken;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
+import com.just.AiAutomationTranslater.translatorservice.enums.Language;
+import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.Term;
+import com.just.AiAutomationTranslater.translatorservice.vocabulary.repository.TermRepository;
+import jakarta.persistence.EntityManager;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.test.context.ActiveProfiles;
+
+import java.util.UUID;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@DataJpaTest(properties = {
+        "spring.datasource.url=jdbc:h2:mem:repository-jpa-test;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE",
+        "spring.flyway.enabled=false",
+        "spring.jpa.hibernate.ddl-auto=create-drop"
+})
+@ActiveProfiles("test")
+@DisplayName("Repository persistence contracts")
+class RepositoryJpaTest {
+
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private RefreshTokenRepository refreshTokenRepository;
+
+    @Autowired
+    private TermRepository termRepository;
+
+    @Autowired
+    private EntityManager entityManager;
+
+    @Test
+    @DisplayName("Vocabulary repository filters by owner and returns descending pages")
+    void vocabularyQueriesAreOwnerScopedAndPageable() {
+        User owner = saveUser("page-owner");
+        User other = saveUser("other-owner");
+        termRepository.saveAndFlush(term("first", owner));
+        termRepository.saveAndFlush(term("second", owner));
+        Term newest = termRepository.saveAndFlush(term("third", owner));
+        termRepository.saveAndFlush(term("other", other));
+        entityManager.flush();
+        entityManager.clear();
+
+        Page<Term> firstPage = termRepository.findAllByUserId(
+                owner.getId(), PageRequest.of(0, 2, Sort.by(Sort.Direction.DESC, "id")));
+
+        assertThat(firstPage.getTotalElements()).isEqualTo(3);
+        assertThat(firstPage.getContent()).hasSize(2);
+        assertThat(firstPage.getContent().getFirst().getTermWord()).isEqualTo("third");
+        assertThat(termRepository.findByIdAndUserId(newest.getId(), owner.getId()))
+                .isPresent()
+                .get()
+                .extracting(Term::getTermWord)
+                .isEqualTo("third");
+        assertThat(termRepository.findByIdAndUserId(newest.getId(), other.getId())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Term uniqueness constraint rejects duplicate vocabulary rows")
+    void termUniqueConstraintRejectsDuplicateRows() {
+        User owner = saveUser("unique-owner");
+        termRepository.saveAndFlush(term("same-term", owner));
+
+        assertThatThrownBy(() -> termRepository.saveAndFlush(term("same-term", owner)))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
+
+    @Test
+    @DisplayName("Email uniqueness constraint rejects duplicate account rows")
+    void emailUniqueConstraintRejectsDuplicateRows() {
+        User owner = saveUser("unique-email-owner");
+        String email = owner.getEmail();
+
+        assertThatThrownBy(() -> userRepository.saveAndFlush(User.builder()
+                        .username("duplicate-email")
+                        .email(email)
+                        .password("test-password")
+                        .enabled(true)
+                        .emailVerified(true)
+                        .build()))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
+
+    @Test
+    @DisplayName("Revoking a user's refresh tokens records the supplied instant")
+    void revokeAllByUserEmailStoresRevocationInstant() {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        RefreshToken token = refreshTokenRepository.saveAndFlush(RefreshToken.builder()
+                .token(UUID.randomUUID().toString())
+                .userEmail("revoke-" + UUID.randomUUID() + "@example.invalid")
+                .expiryDate(now.plus(1, ChronoUnit.DAYS))
+                .build());
+        entityManager.clear();
+
+        refreshTokenRepository.revokeAllByUserEmail(token.getUserEmail(), now);
+        entityManager.clear();
+
+        RefreshToken revoked = refreshTokenRepository.findById(token.getId()).orElseThrow();
+        assertThat(revoked.isRevoked()).isTrue();
+        assertThat(revoked.getRevokedDate()).isEqualTo(now);
+    }
+
+    private User saveUser(String prefix) {
+        return userRepository.saveAndFlush(User.builder()
+                .username(prefix)
+                .email(prefix + "-" + UUID.randomUUID() + "@example.invalid")
+                .password("test-password")
+                .enabled(true)
+                .emailVerified(true)
+                .build());
+    }
+
+    private static Term term(String word, User owner) {
+        return Term.builder()
+                .termWord(word)
+                .sourceLanguage(Language.ENGLISH)
+                .targetLanguage(Language.FRENCH)
+                .user(owner)
+                .build();
+    }
+}

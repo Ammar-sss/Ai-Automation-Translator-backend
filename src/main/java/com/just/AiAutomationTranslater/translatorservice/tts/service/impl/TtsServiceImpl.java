@@ -29,7 +29,6 @@ public class TtsServiceImpl implements TtsService {
     @Override
     @Cacheable(
             cacheNames = "tts",
-            sync = true,
             key = "#request.language.name() + ':' + (#request.voiceId ?: 'default') + ':' + #request.text.trim().toLowerCase()"
     )
     public byte[] generateSpeech(TtsRequest request) {

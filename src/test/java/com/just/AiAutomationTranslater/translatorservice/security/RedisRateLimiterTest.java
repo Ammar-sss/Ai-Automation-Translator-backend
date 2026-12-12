@@ -61,4 +61,26 @@ class RedisRateLimiterTest {
         assertThatThrownBy(() -> rateLimiter.consumeToken("rate:minute:test", 5, Duration.ofMinutes(1)))
                 .isInstanceOf(RateLimitUnavailableException.class);
     }
+
+    @Test
+    void consume_rejectsMalformedRedisResultAsUnavailable() {
+        given(redisTemplate.execute(
+                any(RedisScript.class), anyList(), any(Object[].class)))
+                .willReturn(List.of("not-a-number", 4L, 0L));
+
+        assertThatThrownBy(() -> rateLimiter.consumeToken("rate:minute:test", 5, Duration.ofMinutes(1)))
+                .isInstanceOf(RateLimitUnavailableException.class)
+                .hasCauseInstanceOf(NumberFormatException.class);
+    }
+
+    @Test
+    void consume_rejectsRedisResultWithWrongShapeAsUnavailable() {
+        given(redisTemplate.execute(
+                any(RedisScript.class), anyList(), any(Object[].class)))
+                .willReturn(List.of(1L, 4L));
+
+        assertThatThrownBy(() -> rateLimiter.consumeDaily("rate:daily:test", 5))
+                .isInstanceOf(RateLimitUnavailableException.class)
+                .hasCauseInstanceOf(IllegalStateException.class);
+    }
 }

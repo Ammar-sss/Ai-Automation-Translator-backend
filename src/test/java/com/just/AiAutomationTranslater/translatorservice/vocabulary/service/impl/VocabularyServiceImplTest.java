@@ -112,25 +112,24 @@ class VocabularyServiceImplTest {
 
     @Test
     void deleteTermById_deletesOwnedTerm() {
-        User user = currentUser();
-        Term term = term("hello", user);
-        given(userService.getCurrentUser()).willReturn(user);
-        given(termRepository.findByIdAndUserId(8L, USER_ID)).willReturn(Optional.of(term));
+        given(userService.getCurrentUser()).willReturn(currentUser());
+        given(termRepository.deleteOwned(8L, USER_ID)).willReturn(1);
 
         vocabularyService.deleteTermById(8L);
 
-        verify(termRepository).delete(term);
+        verify(termRepository).deleteOwned(8L, USER_ID);
     }
 
     @Test
     void deleteTermById_doesNotDeleteTermNotOwnedByCurrentUser() {
         given(userService.getCurrentUser()).willReturn(currentUser());
-        given(termRepository.findByIdAndUserId(8L, USER_ID)).willReturn(Optional.empty());
+        given(termRepository.deleteOwned(8L, USER_ID)).willReturn(0);
 
         assertThatThrownBy(() -> vocabularyService.deleteTermById(8L))
                 .isInstanceOf(NotFoundException.class)
                 .hasMessage("Term not found");
 
+        verify(termRepository).deleteOwned(8L, USER_ID);
         verify(termRepository, never()).delete(any(Term.class));
     }
 

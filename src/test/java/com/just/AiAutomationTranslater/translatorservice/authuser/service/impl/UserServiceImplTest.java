@@ -25,6 +25,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -32,6 +33,7 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -143,5 +145,43 @@ class UserServiceImplTest {
 
         verify(refreshTokenRepository).deleteByUserEmail("other-admin@example.com");
         verify(userRepository).deleteUserById(20L);
+    }
+
+    @Test
+    void activateUserByIdUsesConditionalUpdateInsteadOfSavingDetachedUser() {
+        User disabledUser = User.builder().id(20L).enabled(false).build();
+        given(userRepository.findById(20L)).willReturn(Optional.of(disabledUser));
+        given(userRepository.enableIfDisabled(20L)).willReturn(1);
+
+        userService.activateUserByID(20L);
+
+        verify(userRepository).enableIfDisabled(20L);
+        verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    void deactivateUserByIdAtomicallyDisablesAndRevokesRefreshTokens() {
+        User enabledUser = User.builder().id(20L).email("target@example.com").enabled(true).build();
+        given(userRepository.findById(20L)).willReturn(Optional.of(enabledUser));
+        given(userRepository.disableIfEnabled(20L)).willReturn(1);
+
+        userService.deActivateUserByID(20L);
+
+        verify(userRepository).disableIfEnabled(20L);
+        verify(refreshTokenRepository).revokeAllByUserEmail(eq("target@example.com"), any(Instant.class));
+        verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    void deactivateUserByEmailAtomicallyDisablesAndRevokesRefreshTokens() {
+        User enabledUser = User.builder().id(20L).email("target@example.com").enabled(true).build();
+        given(userRepository.findByEmail("target@example.com")).willReturn(Optional.of(enabledUser));
+        given(userRepository.disableIfEnabled(20L)).willReturn(1);
+
+        userService.deActivateUserByEmail("target@example.com");
+
+        verify(userRepository).disableIfEnabled(20L);
+        verify(refreshTokenRepository).revokeAllByUserEmail(eq("target@example.com"), any(Instant.class));
+        verify(userRepository, never()).save(any(User.class));
     }
 }

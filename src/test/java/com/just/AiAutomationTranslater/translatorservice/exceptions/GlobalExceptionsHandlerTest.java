@@ -3,6 +3,7 @@ package com.just.AiAutomationTranslater.translatorservice.exceptions;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.transaction.CannotCreateTransactionException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -18,5 +19,37 @@ class GlobalExceptionsHandlerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().getMessage()).isEqualTo("Access denied");
+    }
+
+    @Test
+    void illegalArgumentResponseDoesNotExposeInternalMessage() {
+        var response = handler.handleInvalidArgument();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getMessage()).isEqualTo("Invalid request");
+    }
+
+    @Test
+    void databaseUnavailableReturnsRetryableServiceUnavailableResponse() {
+        var response = handler.handleDatabaseUnavailable(
+                new CannotCreateTransactionException("connection pool exhausted"));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(response.getHeaders().getFirst("Retry-After")).isEqualTo("1");
+        assertThat(response.getHeaders().getContentType()).isEqualTo(org.springframework.http.MediaType.APPLICATION_JSON);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getMessage())
+                .isEqualTo("Database temporarily unavailable. Please try again.");
+    }
+
+    @Test
+    void databaseConstraintViolationReturnsConflictWithoutLeakingDetails() {
+        var response = handler.handleConstraintViolation(
+                new org.hibernate.exception.ConstraintViolationException("private constraint", null, "users_email"));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getMessage()).isEqualTo("Data conflicts with an existing record");
     }
 }
