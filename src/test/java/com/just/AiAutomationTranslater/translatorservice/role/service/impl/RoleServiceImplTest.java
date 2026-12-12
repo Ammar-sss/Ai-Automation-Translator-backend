@@ -60,8 +60,25 @@ class RoleServiceImplTest {
         assertThat(result).isSameAs(expected);
     }
 
+    @Test
+    void createRole_trimsNameBeforeCheckingAndSaving() {
+        RoleDTO request = roleDTO("  EDITOR  ");
+        Role mappedRole = Role.builder().roleName("  EDITOR  ").build();
+        Role savedRole = Role.builder().id(1L).roleName("EDITOR").build();
+        given(roleRepository.existsByRoleName("EDITOR")).willReturn(false);
+        given(modelMapper.map(request, Role.class)).willReturn(mappedRole);
+        given(roleRepository.save(mappedRole)).willReturn(savedRole);
+        given(modelMapper.map(savedRole, RoleDTO.class)).willReturn(roleDTO("EDITOR"));
+
+        roleService.createRole(request);
+
+        assertThat(mappedRole.getRoleName()).isEqualTo("EDITOR");
+        verify(roleRepository).existsByRoleName("EDITOR");
+        verify(roleRepository).save(mappedRole);
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = {"ADMIN", "user", "ROLE_ADMIN", "role_user"})
+    @ValueSource(strings = {"ADMIN", "user", "ROLE_ADMIN", "role_user", "  ADMIN  ", " ROLE_ADMIN "})
     void createRole_rejectsReservedSystemRoleNames(String roleName) {
         assertThatThrownBy(() -> roleService.createRole(roleDTO(roleName)))
                 .isInstanceOf(ConflictException.class)
@@ -90,7 +107,7 @@ class RoleServiceImplTest {
         RoleDTO request = roleDTO("  EDITOR  ");
         RoleDTO expected = roleDTO("EDITOR");
         given(roleRepository.findById(7L)).willReturn(Optional.of(existingRole));
-        given(roleRepository.findByRoleName("  EDITOR  ")).willReturn(Optional.empty());
+        given(roleRepository.findByRoleName("EDITOR")).willReturn(Optional.empty());
         given(roleRepository.save(existingRole)).willReturn(existingRole);
         given(modelMapper.map(existingRole, RoleDTO.class)).willReturn(expected);
 
@@ -137,6 +154,19 @@ class RoleServiceImplTest {
                 .isInstanceOf(ConflictException.class)
                 .hasMessage("System role names are reserved");
 
+        verify(roleRepository, never()).save(any(Role.class));
+    }
+
+    @Test
+    void updateRole_rejectsReservedNameSurroundedByWhitespace() {
+        Role customRole = Role.builder().id(7L).roleName("EDITOR").build();
+        given(roleRepository.findById(7L)).willReturn(Optional.of(customRole));
+
+        assertThatThrownBy(() -> roleService.updateRole(7L, roleDTO(" ROLE_ADMIN ")))
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("System role names are reserved");
+
+        verify(roleRepository, never()).findByRoleName(any());
         verify(roleRepository, never()).save(any(Role.class));
     }
 

@@ -68,11 +68,9 @@ public class VocabularyServiceImpl implements  VocabularyService {
     @Transactional
     public void deleteTermById(Long id) {
         User user = userService.getCurrentUser();
-
-        Term term = termRepository.findByIdAndUserId(id,user.getId())
-                .orElseThrow(() -> new NotFoundException("Term not found"));
-
-        termRepository.delete(term);
+        if (termRepository.deleteOwned(id, user.getId()) == 0) {
+            throw new NotFoundException("Term not found");
+        }
     }
 
     @Override

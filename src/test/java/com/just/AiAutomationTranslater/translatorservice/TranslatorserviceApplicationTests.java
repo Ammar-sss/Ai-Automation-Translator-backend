@@ -1,16 +1,35 @@
 package com.just.AiAutomationTranslater.translatorservice;
 
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.RefreshToken;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
+import com.just.AiAutomationTranslater.translatorservice.enums.Language;
+import com.just.AiAutomationTranslater.translatorservice.security.RedisRateLimiter;
+import com.just.AiAutomationTranslater.translatorservice.tts.ai.TtsAiClient;
+import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.Example;
+import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.ExampleDefinition;
+import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.Term;
+import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.TermDefinition;
+import com.just.AiAutomationTranslater.translatorservice.vocabulary.repository.TermRepository;
+import org.hibernate.Hibernate;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -23,18 +42,40 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest(properties = {
-        "spring.data.redis.url=redis://localhost:6379",
-        "app.verification.hmac-secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-})
+@SpringBootTest
 @AutoConfigureMockMvc
+@ActiveProfiles("test")
 class TranslatorserviceApplicationTests {
+
+	@MockitoBean
+	private ChatClient chatClient;
+
+	@MockitoBean
+	private TtsAiClient ttsAiClient;
+
+	@MockitoBean
+	private StringRedisTemplate redisTemplate;
+
+	@MockitoBean
+	private JavaMailSender mailSender;
+
+	@MockitoBean
+	private RedisRateLimiter redisRateLimiter;
 
 	@Autowired
 	private MockMvc mockMvc;
 
 	@Autowired
 	private RefreshTokenRepository refreshTokenRepository;
+
+	@Autowired
+	private UserRepository userRepository;
+
+	@Autowired
+	private TermRepository termRepository;
+
+	@Autowired
+	private JdbcTemplate jdbcTemplate;
 
 	@Autowired
 	private PlatformTransactionManager transactionManager;
@@ -75,6 +116,75 @@ class TranslatorserviceApplicationTests {
 		} finally {
 			refreshTokenRepository.deleteById(storedToken.getId());
 		}
+	}
+
+	@Test
+	@Transactional
+	void conditionalUserStateUpdatesAreAtomicAndPreserveAccountState() {
+		User user = userRepository.saveAndFlush(User.builder()
+				.username("state-update-test")
+				.email("state-update-" + java.util.UUID.randomUUID() + "@example.com")
+				.password("not-used")
+				.enabled(true)
+				.emailVerified(true)
+				.failedAttempts(3)
+				.lockUntil(Instant.now().plusSeconds(60))
+				.build());
+
+		assertThat(userRepository.disableIfEnabled(user.getId())).isEqualTo(1);
+		assertThat(userRepository.disableIfEnabled(user.getId())).isZero();
+		assertThat(userRepository.enableIfDisabled(user.getId())).isEqualTo(1);
+		assertThat(userRepository.enableIfDisabled(user.getId())).isZero();
+
+		Instant loginTime = Instant.now().truncatedTo(ChronoUnit.MICROS);
+		assertThat(userRepository.recordSuccessfulLogin(user.getId(), loginTime)).isEqualTo(1);
+
+		User updatedUser = userRepository.findById(user.getId()).orElseThrow();
+		assertThat(updatedUser.isEnabled()).isTrue();
+		assertThat(updatedUser.getFailedAttempts()).isZero();
+		assertThat(updatedUser.getLockUntil()).isNull();
+		assertThat(updatedUser.getLastLoginAttempt()).isEqualTo(loginTime);
+	}
+
+	@Test
+	@Transactional
+	void vocabularyDetailLoadsChildrenAndOwnedDeleteUsesDatabaseCascades() {
+		User user = userRepository.saveAndFlush(User.builder()
+				.username("vocab-perf-test")
+				.email("vocab-perf-" + java.util.UUID.randomUUID() + "@example.com")
+				.password("not-used")
+				.enabled(true)
+				.emailVerified(true)
+				.build());
+		Term term = Term.builder()
+				.termWord("performance-test")
+				.sourceLanguage(Language.ENGLISH)
+				.targetLanguage(Language.FRENCH)
+				.user(user)
+				.build();
+		term.addTermDefinition(TermDefinition.builder().wordDefinition("definition").build());
+		term.addTermExample(Example.builder().exampleSentence("example").build());
+		term.addExampleDefinition(ExampleDefinition.builder().exampleDefinition("example definition").build());
+		Term saved = termRepository.saveAndFlush(term);
+
+		Term loaded = termRepository.findByIdAndUserId(saved.getId(), user.getId()).orElseThrow();
+		assertThat(Hibernate.isInitialized(loaded.getTermDefinitions())).isTrue();
+		assertThat(Hibernate.isInitialized(loaded.getTermExamples())).isTrue();
+		assertThat(Hibernate.isInitialized(loaded.getExampleDefinitions())).isTrue();
+		assertThat(loaded.getTermDefinitions()).hasSize(1);
+		assertThat(loaded.getTermExamples()).hasSize(1);
+		assertThat(loaded.getExampleDefinitions()).hasSize(1);
+
+		assertThat(termRepository.deleteOwned(saved.getId(), user.getId())).isEqualTo(1);
+		assertThat(jdbcTemplate.queryForObject(
+				"SELECT COUNT(*) FROM term_definitions WHERE term_id = ?", Integer.class, saved.getId()))
+				.isZero();
+		assertThat(jdbcTemplate.queryForObject(
+				"SELECT COUNT(*) FROM examples WHERE term_id = ?", Integer.class, saved.getId()))
+				.isZero();
+		assertThat(jdbcTemplate.queryForObject(
+				"SELECT COUNT(*) FROM example_definitions WHERE term_id = ?", Integer.class, saved.getId()))
+				.isZero();
 	}
 
 	private Future<Integer> submitRotation(

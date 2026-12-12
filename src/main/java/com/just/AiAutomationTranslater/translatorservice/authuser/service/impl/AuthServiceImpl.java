@@ -9,6 +9,7 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.repository.Use
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.AuthService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.EmailVerificationService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.RefreshTokenService;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.BadRequestException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
 import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
@@ -64,19 +65,19 @@ public class AuthServiceImpl implements AuthService {
      */
     private void validatePasswordStrength(String password) {
         if (password == null || password.length() < 8) {
-            throw new IllegalArgumentException("Password must be at least 8 characters long");
+            throw new BadRequestException("Password must be at least 8 characters long");
         }
         if (!password.matches(".*[A-Z].*")) {
-            throw new IllegalArgumentException("Password must contain at least one uppercase letter");
+            throw new BadRequestException("Password must contain at least one uppercase letter");
         }
         if (!password.matches(".*[a-z].*")) {
-            throw new IllegalArgumentException("Password must contain at least one lowercase letter");
+            throw new BadRequestException("Password must contain at least one lowercase letter");
         }
         if (!password.matches(".*\\d.*")) {
-            throw new IllegalArgumentException("Password must contain at least one digit");
+            throw new BadRequestException("Password must contain at least one digit");
         }
         if (!password.matches(".*[!@#$%^&*(),.?\":{}|<>].*")) {
-            throw new IllegalArgumentException("Password must contain at least one special character");
+            throw new BadRequestException("Password must contain at least one special character");
         }
     }
 
@@ -128,12 +129,23 @@ public class AuthServiceImpl implements AuthService {
             throw new UnauthorizedAccessException("Please verify your email address before logging in");
         }
 
-        user.setFailedAttempts(0);
-        user.setLockUntil(null);
-        user.setLastLoginAttempt(now);
-        userRepository.save(user);
+        return transactionTemplate.execute(_ -> {
+            if (userRepository.recordSuccessfulLogin(user.getId(), now) == 0) {
+                User currentUser = userRepository.findById(user.getId()).orElse(null);
+                if (currentUser == null) {
+                    throw new UnauthorizedAccessException(INVALID_CREDENTIALS);
+                }
+                if (!currentUser.isEnabled()) {
+                    throw new UnauthorizedAccessException("Your account is disabled");
+                }
+                if (!currentUser.isEmailVerified()) {
+                    throw new UnauthorizedAccessException("Please verify your email address before logging in");
+                }
+                throw new UnauthorizedAccessException(INVALID_CREDENTIALS);
+            }
 
-        return refreshTokenService.createSession(user);
+            return refreshTokenService.createSession(user);
+        });
     }
 
     @Override
@@ -190,7 +202,7 @@ public class AuthServiceImpl implements AuthService {
             user.setLockUntil(null);
             userRepository.save(user);
 
-            refreshTokenRepository.revokeAllByUserEmail(user.getEmail()); // defense in depth
+            refreshTokenRepository.revokeAllByUserEmail(user.getEmail(), Instant.now()); // defense in depth
             emailVerificationService.issueVerificationCode(user);
 
             return;

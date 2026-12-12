@@ -1,6 +1,8 @@
 package com.just.AiAutomationTranslater.translatorservice.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.just.AiAutomationTranslater.translatorservice.authuser.security.AuthUser;
 import com.just.AiAutomationTranslater.translatorservice.res.Response;
 import jakarta.servlet.FilterChain;
@@ -21,12 +23,18 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Component
 public class RateLimitFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(RateLimitFilter.class);
     private static final String KEY_PREFIX = "translatorservice:ratelimit:";
+    private static final int HEALTH_CHECKS_PER_MINUTE = 60;
+    private final Cache<String, AtomicInteger> healthCheckCounts = Caffeine.newBuilder()
+            .maximumSize(10_000)
+            .expireAfterWrite(Duration.ofMinutes(1))
+            .build();
 
     private final ObjectMapper objectMapper;
     private final RedisRateLimiter redisRateLimiter;
@@ -60,6 +68,18 @@ public class RateLimitFilter extends OncePerRequestFilter {
             @NonNull FilterChain filterChain) throws ServletException, IOException {
 
         String path = request.getServletPath();
+        if (path.equals("/actuator/health") || path.startsWith("/actuator/health/")) {
+            int count = healthCheckCounts.get(getClientIpKey(request), _ -> new AtomicInteger())
+                    .incrementAndGet();
+            if (count > HEALTH_CHECKS_PER_MINUTE) {
+                reject(response, new RedisRateLimiter.Consumption(false, 0, 60_000),
+                        "Too many health checks. Please try again later.");
+                return;
+            }
+            filterChain.doFilter(request, response);
+            return;
+        }
+
         RateLimitSpec limit = resolveLimit(request, path);
         if (limit == null) {
             filterChain.doFilter(request, response);

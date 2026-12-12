@@ -26,6 +26,7 @@ public class SpringAiTranslationClient implements TranslationAiClient {
 
     @Override
     @Cacheable(cacheNames = "translations",
+            sync = true,
             key = "#r.termWord + ':' + #r.sourceLanguage + ':' + #r.targetLanguage")
     public AiResponse translate(TranslateRequest r) {
         try {

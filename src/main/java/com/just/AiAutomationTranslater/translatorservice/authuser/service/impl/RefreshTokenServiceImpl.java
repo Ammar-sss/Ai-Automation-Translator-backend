@@ -28,6 +28,8 @@ import java.util.List;
 @Transactional
 public class RefreshTokenServiceImpl implements RefreshTokenService {
 
+    private static final long ROTATION_GRACE_SECONDS = 10;
+
     private final RefreshTokenRepository refreshTokenRepository;
     private final UserRepository userRepository;
     private final JwtService jwtService;
@@ -57,11 +59,8 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
             }
 
             if (storedToken.isRevoked()) {
-                boolean justRotated = storedToken.getReplacedByToken() != null
-                        && storedToken.getRevokedDate() != null
-                        && storedToken.getRevokedDate().isAfter(Instant.now().minusSeconds(10));
-                if (!justRotated) {
-                    refreshTokenRepository.revokeAllByUserEmail(storedToken.getUserEmail());
+                if (wasRecentlyRotated(storedToken, Instant.now())) {
+                    refreshTokenRepository.revokeAllByUserEmail(storedToken.getUserEmail(), Instant.now());
                 }
                 throw new UnauthorizedAccessException("Revoked token reused. Session terminated.");
             }
@@ -82,7 +81,11 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
 
             if (refreshTokenRepository.revokeIfActive(
                     hashedToken, Instant.now(), hashedNewRefreshToken) == 0) {
-                refreshTokenRepository.revokeAllByUserEmail(storedToken.getUserEmail());
+                RefreshToken latestToken = refreshTokenRepository.findByToken(hashedToken)
+                        .orElse(storedToken);
+                if (wasRecentlyRotated(latestToken, Instant.now())) {
+                    refreshTokenRepository.revokeAllByUserEmail(storedToken.getUserEmail(), Instant.now());
+                }
                 throw new UnauthorizedAccessException("Revoked token reused. Session terminated.");
             }
 
@@ -92,6 +95,12 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
             log.warn("Malformed or expired refresh JWT: {}", e.getMessage());
             throw new UnauthorizedAccessException("Invalid or expired refresh token");
         }
+    }
+
+    private boolean wasRecentlyRotated(RefreshToken token, Instant now) {
+        return token.getReplacedByToken() == null
+                || token.getRevokedDate() == null
+                || !token.getRevokedDate().isAfter(now.minusSeconds(ROTATION_GRACE_SECONDS));
     }
 
     @Override

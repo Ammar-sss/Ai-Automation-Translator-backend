@@ -10,10 +10,9 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.repository.Use
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.VerificationTokenRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.EmailVerificationService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.RefreshTokenService;
-import com.just.AiAutomationTranslater.translatorservice.exceptions.ConflictException;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.BadRequestException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
-import org.hibernate.exception.ConstraintViolationException;
 import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
 import com.just.AiAutomationTranslater.translatorservice.role.repository.RoleRepository;
 import com.just.AiAutomationTranslater.translatorservice.security.JwtService;
@@ -21,6 +20,7 @@ import com.just.AiAutomationTranslater.translatorservice.security.TokenHasher;
 import com.just.AiAutomationTranslater.translatorservice.security.VerificationCodeHasher;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
+import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -47,9 +47,7 @@ import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.*;
@@ -184,6 +182,7 @@ class AuthServiceImplTest {
             // Arrange
             given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
             given(passwordEncoder.matches(testPassword, testUser.getPassword())).willReturn(true);
+            given(userRepository.recordSuccessfulLogin(eq(1L), any(Instant.class))).willReturn(1);
             LoginResponse expected = new LoginResponse();
             given(refreshTokenService.createSession(testUser)).willReturn(expected);
 
@@ -193,11 +192,8 @@ class AuthServiceImplTest {
             // Assert
             assertThat(response).isSameAs(expected);
 
-            verify(userRepository).save(userCaptor.capture());
-            User savedUser = userCaptor.getValue();
-            assertThat(savedUser.getFailedAttempts()).isZero();
-            assertThat(savedUser.getLockUntil()).isNull();
-            assertThat(savedUser.getLastLoginAttempt()).isNotNull();
+            verify(userRepository).recordSuccessfulLogin(eq(1L), any(Instant.class));
+            verify(userRepository, never()).save(any(User.class));
             verify(refreshTokenService).createSession(testUser);
             verifyNoMoreInteractions(userRepository, refreshTokenRepository, refreshTokenService,
                     passwordEncoder, modelMapper);
@@ -297,6 +293,7 @@ class AuthServiceImplTest {
                     .build();
             given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(lockedUser));
             given(passwordEncoder.matches(testPassword, lockedUser.getPassword())).willReturn(true);
+            given(userRepository.recordSuccessfulLogin(eq(1L), any(Instant.class))).willReturn(1);
             given(refreshTokenService.createSession(lockedUser)).willReturn(new LoginResponse());
 
             // Act
@@ -305,11 +302,9 @@ class AuthServiceImplTest {
             // Assert
             assertThat(response).isNotNull();
 
-            verify(userRepository).save(userCaptor.capture());
             verify(userRepository).resetExpiredLock(eq(1L), any(Instant.class));
-            User savedUser = userCaptor.getValue();
-            assertThat(savedUser.getFailedAttempts()).isZero();
-            assertThat(savedUser.getLockUntil()).isNull();
+            verify(userRepository).recordSuccessfulLogin(eq(1L), any(Instant.class));
+            verify(userRepository, never()).save(any(User.class));
         }
 
         @Test
@@ -337,6 +332,7 @@ class AuthServiceImplTest {
 
             given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
             given(passwordEncoder.matches(testPassword, testUser.getPassword())).willReturn(true);
+            given(userRepository.recordSuccessfulLogin(eq(1L), any(Instant.class))).willReturn(1);
             given(refreshTokenService.createSession(testUser)).willReturn(new LoginResponse());
 
             // Act
@@ -344,6 +340,27 @@ class AuthServiceImplTest {
 
             // Assert
             verify(userRepository).findByEmail(testEmail.toLowerCase());
+        }
+
+        @Test
+        @DisplayName("login_whenAccountIsDisabledDuringPasswordCheck_doesNotCreateSession")
+        void login_whenAccountIsDisabledDuringPasswordCheck_doesNotCreateSession() {
+            User disabledUser = User.builder()
+                    .id(1L)
+                    .email(testEmail)
+                    .enabled(false)
+                    .emailVerified(true)
+                    .build();
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
+            given(passwordEncoder.matches(testPassword, testUser.getPassword())).willReturn(true);
+            given(userRepository.recordSuccessfulLogin(eq(1L), any(Instant.class))).willReturn(0);
+            given(userRepository.findById(1L)).willReturn(Optional.of(disabledUser));
+
+            assertThatThrownBy(() -> authService.login(validLoginRequest))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Your account is disabled");
+
+            verify(refreshTokenService, never()).createSession(any(User.class));
         }
 
         @ParameterizedTest
@@ -464,7 +481,7 @@ class AuthServiceImplTest {
             verify(userRepository).save(testUser);
             assertThat(testUser.getUsername()).isEqualTo("testuser");
             assertThat(testUser.getPassword()).isEqualTo("new-encoded-password");
-            verify(refreshTokenRepository).revokeAllByUserEmail(testEmail);
+            verify(refreshTokenRepository).revokeAllByUserEmail(eq(testEmail), any(Instant.class));
             verify(emailVerificationService).issueVerificationCode(testUser);
         }
 
@@ -503,7 +520,7 @@ class AuthServiceImplTest {
 
             // Act & Assert
             assertThatThrownBy(() -> authService.register(request))
-                    .isInstanceOf(IllegalArgumentException.class);
+                    .isInstanceOf(BadRequestException.class);
 
             verifyNoMoreInteractions(userRepository, roleRepository, passwordEncoder, modelMapper);
         }
@@ -630,8 +647,8 @@ class AuthServiceImplTest {
                     .hasMessage("Token subject mismatch");
         }
         @Test
-        @DisplayName("refreshToken_whenTokenAlreadyRotatedByAnotherRequest_revokesAllAndThrows")
-        void refreshToken_whenTokenAlreadyRotatedByAnotherRequest_revokesAllAndThrows() {
+        @DisplayName("refreshToken_whenTokenWasJustRotatedByAnotherRequest_preservesOtherSessions")
+        void refreshToken_whenTokenWasJustRotatedByAnotherRequest_preservesOtherSessions() {
             Claims claims = org.mockito.Mockito.mock(Claims.class);
             given(claims.getSubject()).willReturn(testEmail);
             given(jwtService.parseRefreshClaims(testRefreshToken)).willReturn(claims);
@@ -642,7 +659,16 @@ class AuthServiceImplTest {
                     .expiryDate(Instant.now().plusSeconds(3600))
                     .revoked(false)
                     .build();
-            given(refreshTokenRepository.findByToken(hashedRefreshToken)).willReturn(Optional.of(storedToken));
+            RefreshToken justRotatedToken = RefreshToken.builder()
+                    .token(hashedRefreshToken)
+                    .userEmail(testEmail)
+                    .expiryDate(Instant.now().plusSeconds(3600))
+                    .revoked(true)
+                    .revokedDate(Instant.now())
+                    .replacedByToken(TokenHasher.sha256("winner-refresh-token"))
+                    .build();
+            given(refreshTokenRepository.findByToken(hashedRefreshToken))
+                    .willReturn(Optional.of(storedToken), Optional.of(justRotatedToken));
             given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
             given(jwtService.generateRefreshToken(testEmail)).willReturn("new-refresh-token");
             given(refreshTokenRepository.revokeIfActive(eq(hashedRefreshToken), any(Instant.class), anyString()))
@@ -652,7 +678,7 @@ class AuthServiceImplTest {
                     .isInstanceOf(UnauthorizedAccessException.class)
                     .hasMessage("Revoked token reused. Session terminated.");
 
-            verify(refreshTokenRepository).revokeAllByUserEmail(testEmail);
+            verify(refreshTokenRepository, never()).revokeAllByUserEmail(anyString(), any(Instant.class));
             verify(refreshTokenRepository, never()).save(any());
         }
 
@@ -678,7 +704,7 @@ class AuthServiceImplTest {
                     .isInstanceOf(UnauthorizedAccessException.class)
                     .hasMessage("Revoked token reused. Session terminated.");
 
-            verify(refreshTokenRepository).revokeAllByUserEmail(testEmail);
+            verify(refreshTokenRepository).revokeAllByUserEmail(eq(testEmail), any(Instant.class));
         }
 
         @Test
@@ -860,7 +886,7 @@ class AuthServiceImplTest {
 
             // Act & Assert - validation happens before repository lookups
             assertThatThrownBy(() -> authService.register(request))
-                    .isInstanceOf(IllegalArgumentException.class);
+                    .isInstanceOf(BadRequestException.class);
 
             verifyNoMoreInteractions(userRepository, roleRepository, passwordEncoder, modelMapper);
         }

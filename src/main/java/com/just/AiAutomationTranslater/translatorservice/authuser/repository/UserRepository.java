@@ -15,7 +15,6 @@ import java.util.Optional;
 
 @Repository
 public interface UserRepository extends JpaRepository<User,Long> {
-    Optional<User> findByUsername(String username);
 
     @EntityGraph(attributePaths = "roles")
     Optional<User> findByEmail(String email);
@@ -38,7 +37,7 @@ public interface UserRepository extends JpaRepository<User,Long> {
            set u.failedAttempts = 0, u.lockUntil = null
          where u.id = :id and u.lockUntil is not null and u.lockUntil <= :now
         """)
-    int resetExpiredLock(@Param("id") Long id, @Param("now") Instant now);
+    void resetExpiredLock(@Param("id") Long id, @Param("now") Instant now);
 
     @Transactional
     @Modifying
@@ -47,7 +46,7 @@ public interface UserRepository extends JpaRepository<User,Long> {
            set u.failedAttempts = u.failedAttempts + 1, u.lastLoginAttempt = :now
          where u.id = :id
         """)
-    int incrementFailedAttempts(@Param("id") Long id, @Param("now") Instant now);
+    void incrementFailedAttempts(@Param("id") Long id, @Param("now") Instant now);
 
     @Transactional
     @Modifying
@@ -56,7 +55,23 @@ public interface UserRepository extends JpaRepository<User,Long> {
            set u.lockUntil = :lockUntil
          where u.id = :id and u.failedAttempts >= :max and u.lockUntil is null
         """)
-    int lockIfTooManyAttempts(@Param("id") Long id, @Param("max") int max, @Param("lockUntil") Instant lockUntil);
+    void lockIfTooManyAttempts(@Param("id") Long id, @Param("max") int max, @Param("lockUntil") Instant lockUntil);
+
+    @Modifying
+    @Query("""
+        update User u
+           set u.failedAttempts = 0, u.lockUntil = null, u.lastLoginAttempt = :now
+         where u.id = :id and u.enabled = true and u.emailVerified = true
+        """)
+    int recordSuccessfulLogin(@Param("id") Long id, @Param("now") Instant now);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update User u set u.enabled = true where u.id = :id and u.enabled = false")
+    int enableIfDisabled(@Param("id") Long id);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update User u set u.enabled = false where u.id = :id and u.enabled = true")
+    int disableIfEnabled(@Param("id") Long id);
 
     // One DELETE; the DB cascades to user_roles, terms (and their children) and verification_tokens.
     @Modifying(flushAutomatically = true, clearAutomatically = true)

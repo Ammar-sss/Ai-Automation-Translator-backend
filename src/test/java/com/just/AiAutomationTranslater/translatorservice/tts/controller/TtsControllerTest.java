@@ -78,10 +78,12 @@ class TtsControllerTest {
     void synthesize_rejectsInvalidRequestWithoutCallingService() throws Exception {
         mockMvc.perform(post("/api/v1/tts/synthesize")
                         .contentType(MediaType.APPLICATION_JSON)
+                        .accept(MediaType.valueOf("audio/mpeg"))
                         .content("""
                                 {"text":" ","language":"ENGLISH"}
                                 """))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON));
 
         verifyNoInteractions(ttsService);
     }

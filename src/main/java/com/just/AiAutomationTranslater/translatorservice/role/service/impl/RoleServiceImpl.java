@@ -35,15 +35,16 @@ public class RoleServiceImpl implements RoleService {
     @Override
     @Transactional
     public RoleDTO createRole(RoleDTO roleDTO) {
+        String roleName = roleDTO.getRoleName().trim();
+        log.info("Create role: {}", roleName);
 
-        log.info("Create role: {}", roleDTO.getRoleName());
-
-        if (isSystemRole(roleDTO.getRoleName()) || roleRepository.existsByRoleName(roleDTO.getRoleName())) {
+        if (isSystemRole(roleName) || roleRepository.existsByRoleName(roleName)) {
             throw new ConflictException("Role already exists");
         }
 
         Role newRole = modelMapper.map(roleDTO, Role.class);
         newRole.setId(null);
+        newRole.setRoleName(roleName);
         newRole = roleRepository.save(newRole);
 
         return modelMapper.map(newRole, RoleDTO.class);
@@ -52,28 +53,28 @@ public class RoleServiceImpl implements RoleService {
     @Override
     @Transactional
     public RoleDTO updateRole(Long id, RoleDTO roleDTO) {
-
-        log.info("Update role: {}", roleDTO.getRoleName());
+        String roleName = roleDTO.getRoleName().trim();
+        log.info("Update role: {}", roleName);
 
         Role existingRole = roleRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException("Role not found"));
 
         if (isSystemRole(existingRole.getRoleName())
-                && !existingRole.getRoleName().equals(roleDTO.getRoleName())) {
+                && !existingRole.getRoleName().equals(roleName)) {
             throw new ConflictException("System roles cannot be renamed");
         }
 
-        if (isSystemRole(roleDTO.getRoleName()) && !isSystemRole(existingRole.getRoleName())) {
+        if (isSystemRole(roleName) && !isSystemRole(existingRole.getRoleName())) {
             throw new ConflictException("System role names are reserved");
         }
 
-        roleRepository.findByRoleName(roleDTO.getRoleName())
+        roleRepository.findByRoleName(roleName)
                 .filter(role -> !role.getId().equals(id))
                 .ifPresent(_ -> {
                     throw new ConflictException("Role name already exists");
                 });
 
-        existingRole.setRoleName(roleDTO.getRoleName().trim());
+        existingRole.setRoleName(roleName);
         Role saved = roleRepository.save(existingRole);
         return modelMapper.map(saved, RoleDTO.class);
     }
