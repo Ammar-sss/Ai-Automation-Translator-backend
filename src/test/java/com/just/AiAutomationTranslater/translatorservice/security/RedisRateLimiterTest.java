@@ -2,49 +2,50 @@ package com.just.AiAutomationTranslater.translatorservice.security;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import redis.clients.jedis.Jedis;
-import redis.clients.jedis.JedisPool;
-import redis.clients.jedis.exceptions.JedisConnectionException;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 
 import java.time.Duration;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
 class RedisRateLimiterTest {
 
-    private JedisPool jedisPool;
-    private Jedis jedis;
+    private StringRedisTemplate redisTemplate;
     private RedisRateLimiter rateLimiter;
 
     @BeforeEach
     void setUp() {
-        jedisPool = mock(JedisPool.class);
-        jedis = mock(Jedis.class);
-        given(jedisPool.getResource()).willReturn(jedis);
-        rateLimiter = new RedisRateLimiter(jedisPool);
+        redisTemplate = mock(StringRedisTemplate.class);
+        rateLimiter = new RedisRateLimiter(redisTemplate);
     }
 
     @Test
     void consumeToken_returnsSharedBucketDecision() {
-        given(jedis.eval(anyString(), anyList(), anyList())).willReturn(List.of(1L, 4L, 0L));
+        given(redisTemplate.execute(
+                any(RedisScript.class), anyList(), any(Object[].class)))
+                .willReturn(List.of(1L, 4L, 0L));
 
         RedisRateLimiter.Consumption result =
                 rateLimiter.consumeToken("rate:minute:test", 5, Duration.ofMinutes(1));
 
         assertThat(result).isEqualTo(new RedisRateLimiter.Consumption(true, 4, 0));
-        verify(jedis).eval(anyString(), anyList(), anyList());
+        verify(redisTemplate).execute(any(RedisScript.class), anyList(), any(Object[].class));
     }
 
     @Test
     void consumeDaily_returnsRetryWindowWhenLimitIsReached() {
-        given(jedis.eval(anyString(), anyList(), anyList())).willReturn(List.of(0L, 0L, 60_000L));
+        given(redisTemplate.execute(
+                any(RedisScript.class), anyList(), any(Object[].class)))
+                .willReturn(List.of("0", "0", "60000"));
 
         RedisRateLimiter.Consumption result = rateLimiter.consumeDaily("rate:daily:test", 5);
 
@@ -53,7 +54,9 @@ class RedisRateLimiterTest {
 
     @Test
     void consume_rejectsRequestWhenRedisIsUnavailable() {
-        given(jedisPool.getResource()).willThrow(new JedisConnectionException("offline"));
+        given(redisTemplate.execute(
+                any(RedisScript.class), anyList(), any(Object[].class)))
+                .willThrow(new RedisConnectionFailureException("offline"));
 
         assertThatThrownBy(() -> rateLimiter.consumeToken("rate:minute:test", 5, Duration.ofMinutes(1)))
                 .isInstanceOf(RateLimitUnavailableException.class);

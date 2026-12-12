@@ -9,11 +9,13 @@ RUN mvn -q clean package -DskipTests
 # ---- Run stage ----
 FROM eclipse-temurin:25-jre
 RUN apt-get update \
- && apt-get install -y --only-upgrade libc6 libc-bin libc-gconv-modules-extra locales \
+ && apt-get install -y --no-install-recommends curl \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 RUN useradd -r appuser
 COPY --from=build /app/target/*.jar app.jar
 USER appuser
 EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD curl --fail --silent "http://127.0.0.1:${PORT:-8080}/actuator/health/readiness" || exit 1
 ENTRYPOINT ["java", "-XX:+UseContainerSupport", "-XX:MaxRAMPercentage=75.0", "-jar", "app.jar"]

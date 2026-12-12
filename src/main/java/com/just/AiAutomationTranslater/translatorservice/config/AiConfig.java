@@ -5,6 +5,7 @@ import com.google.genai.types.HttpOptions;
 import com.google.genai.types.HttpRetryOptions;
 import org.springframework.ai.retry.TransientAiException;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.template.st.StTemplateRenderer;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -50,6 +51,10 @@ public class AiConfig {
     ChatClient chatClient(ChatClient.Builder chatClient) {
         return chatClient
                 .defaultSystem("You are a precise translation and dictionary assistant. Respond only with the requested structure.")
+                .defaultTemplateRenderer(StTemplateRenderer.builder()
+                        .startDelimiterToken('<')
+                        .endDelimiterToken('>')
+                        .build())
                 .build();
     }
 }

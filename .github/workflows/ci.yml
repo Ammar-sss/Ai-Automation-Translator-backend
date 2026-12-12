@@ -46,8 +46,14 @@ jobs:
       # Dummy test values: CI needs no real credentials, and secrets are empty on fork PRs.
       # JWT_SECRET is Base64 of 36 bytes (>= 32 required for HS256).
       JWT_SECRET: YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh
+      VERIFICATION_HMAC_SECRET: YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh
       GEMINI_API_KEY: ci_dummy_gemini_key
       ELEVENLABS_API_KEY: ci_dummy_elevenlabs_key
+      MAIL_HOST: localhost
+      MAIL_PORT: 1025
+      MAIL_USERNAME: ci_mail
+      MAIL_PASSWORD: ci_mail_password
+      MAIL_FROM: ci@example.com
       ADMIN_USERNAME: ci_admin
       ADMIN_EMAIL: ci_admin@example.com
       ADMIN_PASSWORD: ci_admin_password

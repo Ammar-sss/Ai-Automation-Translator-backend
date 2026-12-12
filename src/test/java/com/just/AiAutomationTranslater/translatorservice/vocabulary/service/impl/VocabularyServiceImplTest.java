@@ -3,6 +3,7 @@ package com.just.AiAutomationTranslater.translatorservice.vocabulary.service.imp
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.UserService;
 import com.just.AiAutomationTranslater.translatorservice.enums.Language;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.BadRequestException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.ConflictException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.dto.SaveTermRequest;
@@ -23,6 +24,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 
 import java.util.List;
 import java.util.Optional;
@@ -95,6 +97,17 @@ class VocabularyServiceImplTest {
         assertThat(result.getContent()).containsExactly(expected);
         assertThat(result.getTotalElements()).isEqualTo(11);
         verify(termRepository).findAllByUserId(USER_ID, pageable);
+    }
+
+    @Test
+    void getAllTerms_rejectsUnknownSortProperty() {
+        given(userService.getCurrentUser()).willReturn(currentUser());
+        Pageable pageable = PageRequest.of(0, 20, Sort.by("unknown"));
+
+        assertThatThrownBy(() -> vocabularyService.getAllTerms(pageable))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage("Unsupported vocabulary sort property");
+        verify(termRepository, never()).findAllByUserId(any(), any(Pageable.class));
     }
 
     @Test

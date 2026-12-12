@@ -13,6 +13,7 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.service.Refres
 import com.just.AiAutomationTranslater.translatorservice.exceptions.ConflictException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
+import org.hibernate.exception.ConstraintViolationException;
 import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
 import com.just.AiAutomationTranslater.translatorservice.role.repository.RoleRepository;
 import com.just.AiAutomationTranslater.translatorservice.security.JwtService;
@@ -35,6 +36,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.modelmapper.ModelMapper;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionCallback;
@@ -46,6 +48,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.BDDMockito.given;
@@ -419,6 +422,32 @@ class AuthServiceImplTest {
         }
 
         @Test
+        void register_whenEmailInsertRacesWithAnotherRequest_returnsNormally() {
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.empty());
+            given(roleRepository.findByRoleName("USER")).willReturn(Optional.of(userRole));
+            given(passwordEncoder.encode(testPassword)).willReturn("encoded-password");
+            given(userRepository.save(any(User.class)))
+                    .willThrow(uniqueConstraintViolation("uc_users_email"));
+
+            assertThatCode(() -> authService.register(validRegisterRequest))
+                    .doesNotThrowAnyException();
+
+            verify(emailVerificationService, never()).issueVerificationCode(any());
+        }
+
+        @Test
+        void register_doesNotSuppressUnrelatedDataIntegrityFailures() {
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.empty());
+            given(roleRepository.findByRoleName("USER")).willReturn(Optional.of(userRole));
+            given(passwordEncoder.encode(testPassword)).willReturn("encoded-password");
+            given(userRepository.save(any(User.class)))
+                    .willThrow(uniqueConstraintViolation("uc_roles_rolename"));
+
+            assertThatThrownBy(() -> authService.register(validRegisterRequest))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+        }
+
+        @Test
         @DisplayName("register_whenUnverifiedEmailExists_overwritesUserAndIssuesNewCode")
         void register_whenUnverifiedEmailExists_overwritesUserAndIssuesNewCode() {
             // Arrange
@@ -437,6 +466,15 @@ class AuthServiceImplTest {
             assertThat(testUser.getPassword()).isEqualTo("new-encoded-password");
             verify(refreshTokenRepository).revokeAllByUserEmail(testEmail);
             verify(emailVerificationService).issueVerificationCode(testUser);
+        }
+
+        private DataIntegrityViolationException uniqueConstraintViolation(String constraintName) {
+            ConstraintViolationException cause = new ConstraintViolationException(
+                    "duplicate key",
+                    null,
+                    "insert into users",
+                    constraintName);
+            return new DataIntegrityViolationException("Data integrity violation", cause);
         }
 
         @Test
