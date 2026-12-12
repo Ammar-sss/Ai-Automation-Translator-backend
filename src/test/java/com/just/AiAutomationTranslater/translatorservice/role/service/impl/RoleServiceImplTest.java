@@ -2,6 +2,7 @@ package com.just.AiAutomationTranslater.translatorservice.role.service.impl;
 
 import com.just.AiAutomationTranslater.translatorservice.exceptions.ConflictException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
 import com.just.AiAutomationTranslater.translatorservice.role.dto.RoleDTO;
 import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
 import com.just.AiAutomationTranslater.translatorservice.role.repository.RoleRepository;
@@ -31,6 +32,9 @@ class RoleServiceImplTest {
     private RoleRepository roleRepository;
 
     @Mock
+    private UserRepository userRepository;
+
+    @Mock
     private ModelMapper modelMapper;
 
     @InjectMocks
@@ -57,7 +61,7 @@ class RoleServiceImplTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"ADMIN", "user"})
+    @ValueSource(strings = {"ADMIN", "user", "ROLE_ADMIN", "role_user"})
     void createRole_rejectsReservedSystemRoleNames(String roleName) {
         assertThatThrownBy(() -> roleService.createRole(roleDTO(roleName)))
                 .isInstanceOf(ConflictException.class)
@@ -119,7 +123,7 @@ class RoleServiceImplTest {
 
         assertThatThrownBy(() -> roleService.updateRole(1L, roleDTO("EDITOR")))
                 .isInstanceOf(ConflictException.class)
-                .hasMessage("System roles (ADMIN, USER) cannot be renamed");
+                .hasMessage("System roles cannot be renamed");
 
         verify(roleRepository, never()).save(any(Role.class));
     }
@@ -168,7 +172,7 @@ class RoleServiceImplTest {
 
         assertThatThrownBy(() -> roleService.deleteRole(1L))
                 .isInstanceOf(ConflictException.class)
-                .hasMessage("System roles (ADMIN, USER) cannot be deleted");
+                .hasMessage("System roles cannot be deleted");
 
         verify(roleRepository, never()).delete(userRole);
     }
@@ -181,6 +185,19 @@ class RoleServiceImplTest {
         roleService.deleteRole(2L);
 
         verify(roleRepository).delete(customRole);
+    }
+
+    @Test
+    void deleteRole_rejectsDeletingCustomRoleAssignedToUsers() {
+        Role customRole = Role.builder().id(2L).roleName("EDITOR").build();
+        given(roleRepository.findById(2L)).willReturn(Optional.of(customRole));
+        given(userRepository.existsByRoles_Id(2L)).willReturn(true);
+
+        assertThatThrownBy(() -> roleService.deleteRole(2L))
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("Role assigned to users cannot be deleted");
+
+        verify(roleRepository, never()).delete(customRole);
     }
 
     private RoleDTO roleDTO(String roleName) {

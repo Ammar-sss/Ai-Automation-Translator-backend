@@ -14,7 +14,9 @@ import com.just.AiAutomationTranslater.translatorservice.exceptions.Unauthorized
 import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
 import com.just.AiAutomationTranslater.translatorservice.role.repository.RoleRepository;
 import jakarta.annotation.PostConstruct;
+import org.hibernate.exception.ConstraintViolationException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -139,10 +141,26 @@ public class AuthServiceImpl implements AuthService {
     public void register(RegisterRequest registerRequest) {
         validatePasswordStrength(registerRequest.getPassword());
         String encodedPassword = passwordEncoder.encode(registerRequest.getPassword()); // slow, no connection held
-        transactionTemplate.execute(_ -> {
-            registerInTransaction(registerRequest, encodedPassword);
-            return null;
-        });
+        try {
+            transactionTemplate.execute(_ -> {
+                registerInTransaction(registerRequest, encodedPassword);
+                return null;
+            });
+        } catch (DataIntegrityViolationException ex) {
+            if (!isEmailUniquenessViolation(ex)) {
+                throw ex;
+            }
+        }
+    }
+
+    private boolean isEmailUniquenessViolation(DataIntegrityViolationException exception) {
+        for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConstraintViolationException violation
+                    && "uc_users_email".equals(violation.getConstraintName())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void registerInTransaction(RegisterRequest registerRequest, String encodedPassword) {

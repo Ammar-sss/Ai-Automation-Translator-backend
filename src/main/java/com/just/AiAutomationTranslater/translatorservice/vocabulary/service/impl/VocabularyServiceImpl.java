@@ -2,6 +2,7 @@ package com.just.AiAutomationTranslater.translatorservice.vocabulary.service.imp
 
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.UserService;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.BadRequestException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.ConflictException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.dto.SaveTermRequest;
@@ -16,7 +17,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.modelmapper.ModelMapper;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -45,7 +48,18 @@ public class VocabularyServiceImpl implements  VocabularyService {
     @Transactional(readOnly = true)
     public Page<TermDTO> getAllTerms(Pageable pageable) {
         User user = userService.getCurrentUser();
-        Page<Term> termPage = termRepository.findAllByUserId(user.getId(), pageable);
+        Sort sort = Sort.unsorted();
+        for (Sort.Order order : pageable.getSort()) {
+            if (!order.getProperty().equals("id") && !order.getProperty().equals("termWord")) {
+                throw new BadRequestException("Unsupported vocabulary sort property");
+            }
+            sort = sort.and(Sort.by(order.getDirection(), order.getProperty()));
+        }
+        Pageable safePageable = PageRequest.of(
+                pageable.getPageNumber(),
+                pageable.getPageSize(),
+                sort);
+        Page<Term> termPage = termRepository.findAllByUserId(user.getId(), safePageable);
         return termPage.map(term -> modelMapper.map(term, TermDTO.class));
 
     }

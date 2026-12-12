@@ -35,8 +35,8 @@ public class GlobalExceptionsHandler {
     }
 
     @ExceptionHandler(AccessDeniedException.class)
-    public ResponseEntity<Response<Void>> handleAccessDenied(AccessDeniedException ex) {
-        return buildResponseEntity(HttpStatus.FORBIDDEN, "Access denied: " + ex.getMessage());
+    public ResponseEntity<Response<Void>> handleAccessDenied(AccessDeniedException ignored) {
+        return buildResponseEntity(HttpStatus.FORBIDDEN, "Access denied");
     }
 
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)

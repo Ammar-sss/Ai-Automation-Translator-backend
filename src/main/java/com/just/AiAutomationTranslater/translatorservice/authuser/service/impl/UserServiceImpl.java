@@ -10,6 +10,8 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.service.UserSe
 import com.just.AiAutomationTranslater.translatorservice.exceptions.ConflictException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
+import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
+import com.just.AiAutomationTranslater.translatorservice.role.repository.RoleRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.modelmapper.ModelMapper;
@@ -22,7 +24,9 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 
 
 @Service
@@ -35,6 +39,7 @@ public class UserServiceImpl implements UserService {
     private final UserRepository userRepository;
     private final ModelMapper modelMapper;
     private final RefreshTokenRepository refreshTokenRepository;
+    private final RoleRepository roleRepository;
 
     @Override
     public User getCurrentUser() {
@@ -154,8 +159,36 @@ public class UserServiceImpl implements UserService {
     }
 
     private void deleteAccount(User user) {
+        if (Objects.equals(getCurrentUser().getId(), user.getId())) {
+            throw new ConflictException("Administrators cannot delete their own account");
+        }
+
+        preventDeletingLastEnabledAdmin(user);
         refreshTokenRepository.deleteByUserEmail(user.getEmail());
         userRepository.deleteUserById(user.getId());
+    }
+
+    private void preventDeletingLastEnabledAdmin(User user) {
+        if (!user.isEnabled() || !hasAdminRole(user)) {
+            return;
+        }
+
+        List<Role> adminRoles = roleRepository.findAdminRolesForUpdate();
+        if (adminRoles.isEmpty()) {
+            throw new IllegalStateException("No administrator role is configured");
+        }
+
+        List<Long> adminRoleIds = adminRoles.stream().map(Role::getId).toList();
+        if (userRepository.countEnabledUsersWithAnyRole(adminRoleIds) <= 1) {
+            throw new ConflictException("Cannot delete the last enabled administrator");
+        }
+    }
+
+    private static boolean hasAdminRole(User user) {
+        return user.getRoles().stream()
+                .map(Role::getRoleName)
+                .anyMatch(roleName -> "ADMIN".equalsIgnoreCase(roleName)
+                        || "ROLE_ADMIN".equalsIgnoreCase(roleName));
     }
 
     private static String normalize(String email) {

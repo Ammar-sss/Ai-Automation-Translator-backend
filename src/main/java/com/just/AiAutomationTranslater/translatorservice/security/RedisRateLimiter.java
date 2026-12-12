@@ -1,13 +1,13 @@
 package com.just.AiAutomationTranslater.translatorservice.security;
 
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
-import redis.clients.jedis.Jedis;
-import redis.clients.jedis.JedisPool;
-import redis.clients.jedis.exceptions.JedisException;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.script.RedisScript;
 
 import java.time.Duration;
 import java.util.List;
-import java.util.NoSuchElementException;
 
 @Component
 public class RedisRateLimiter {
@@ -53,10 +53,15 @@ public class RedisRateLimiter {
             return {1, limit - current, math.max(1, ttl)}
             """;
 
-    private final JedisPool jedisPool;
+    private static final RedisScript<List> TOKEN_BUCKET_REDIS_SCRIPT =
+            new DefaultRedisScript<>(TOKEN_BUCKET_SCRIPT, List.class);
+    private static final RedisScript<List> DAILY_LIMIT_REDIS_SCRIPT =
+            new DefaultRedisScript<>(DAILY_LIMIT_SCRIPT, List.class);
 
-    public RedisRateLimiter(JedisPool jedisPool) {
-        this.jedisPool = jedisPool;
+    private final StringRedisTemplate redisTemplate;
+
+    public RedisRateLimiter(StringRedisTemplate redisTemplate) {
+        this.redisTemplate = redisTemplate;
     }
 
     public Consumption consumeToken(String key, int capacity, Duration refillPeriod) {
@@ -65,9 +70,10 @@ public class RedisRateLimiter {
             throw new IllegalArgumentException("Rate limit capacity and refill period must be positive");
         }
         return evaluate(
-                TOKEN_BUCKET_SCRIPT,
+                TOKEN_BUCKET_REDIS_SCRIPT,
                 key,
-                List.of(Integer.toString(capacity), Long.toString(refillPeriod.toMillis())));
+                Integer.toString(capacity),
+                Long.toString(refillPeriod.toMillis()));
     }
 
     public Consumption consumeDaily(String key, int limit) {
@@ -75,25 +81,25 @@ public class RedisRateLimiter {
             throw new IllegalArgumentException("Daily rate limit must be positive");
         }
         return evaluate(
-                DAILY_LIMIT_SCRIPT,
+                DAILY_LIMIT_REDIS_SCRIPT,
                 key,
-                List.of(Integer.toString(limit), Long.toString(DAILY_WINDOW_MILLIS)));
+                Integer.toString(limit),
+                Long.toString(DAILY_WINDOW_MILLIS));
     }
 
-    private Consumption evaluate(String script, String key, List<String> arguments) {
-        try (Jedis jedis = jedisPool.getResource()) {
-            Object result = jedis.eval(script, List.of(key), arguments);
-            if (!(result instanceof List<?> values) || values.size() != 3
-                    || !(values.get(0) instanceof Number allowed)
-                    || !(values.get(1) instanceof Number remaining)
-                    || !(values.get(2) instanceof Number retryAfterMillis)) {
+    private Consumption evaluate(RedisScript<List> script, String key, String... arguments) {
+        try {
+            List<?> values = redisTemplate.execute(script, List.of(key), (Object[]) arguments);
+            if (values == null || values.size() != 3
+                    || values.stream().anyMatch(value -> !(value instanceof Number)
+                    && !(value instanceof String))) {
                 throw new IllegalStateException("Redis returned an invalid rate-limit result");
             }
             return new Consumption(
-                    allowed.longValue() == 1,
-                    remaining.longValue(),
-                    retryAfterMillis.longValue());
-        } catch (JedisException | NoSuchElementException e) {
+                    Long.parseLong(values.get(0).toString()) == 1,
+                    Long.parseLong(values.get(1).toString()),
+                    Long.parseLong(values.get(2).toString()));
+        } catch (DataAccessException e) {
             throw new RateLimitUnavailableException(e);
         }
     }
