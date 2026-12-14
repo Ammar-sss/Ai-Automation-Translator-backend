@@ -3,6 +3,7 @@ package com.just.AiAutomationTranslater.translatorservice.translation.ai;
 import com.just.AiAutomationTranslater.translatorservice.enums.Language;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.TranslationAiException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnrecognizedTermException;
+import com.just.AiAutomationTranslater.translatorservice.security.AiQuotaService;
 import com.just.AiAutomationTranslater.translatorservice.translation.dto.AiResponse;
 import com.just.AiAutomationTranslater.translatorservice.translation.dto.TranslateRequest;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,12 +19,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 class SpringAiTranslationClientTest {
 
     private final ChatClient chatClient = mock(ChatClient.class, RETURNS_DEEP_STUBS);
-    private final SpringAiTranslationClient translationClient = new SpringAiTranslationClient(chatClient);
+    private final AiQuotaService aiQuotaService = mock(AiQuotaService.class);
+    private final SpringAiTranslationClient translationClient =
+            new SpringAiTranslationClient(chatClient, aiQuotaService);
 
     @BeforeEach
     void setUp() {
@@ -43,6 +48,8 @@ class SpringAiTranslationClientTest {
         AiResponse result = translationClient.translate(request());
 
         assertThat(result).isSameAs(expected);
+        verify(aiQuotaService).consumeTranslationDailyQuota();
+        verify(aiQuotaService, never()).refundTranslationDailyQuota();
     }
 
     @Test
@@ -81,6 +88,7 @@ class SpringAiTranslationClientTest {
         assertThatThrownBy(() -> translationClient.translate(request()))
                 .isInstanceOf(UnrecognizedTermException.class)
                 .hasMessage("The term could not be recognized");
+        verify(aiQuotaService, never()).refundTranslationDailyQuota();
     }
 
     @Test
@@ -95,6 +103,7 @@ class SpringAiTranslationClientTest {
                 .isInstanceOf(TranslationAiException.class)
                 .hasMessage("Translation temporarily unavailable")
                 .hasNoCause();
+        verify(aiQuotaService).refundTranslationDailyQuota();
     }
 
     private void givenAiResponse(AiResponse response) {

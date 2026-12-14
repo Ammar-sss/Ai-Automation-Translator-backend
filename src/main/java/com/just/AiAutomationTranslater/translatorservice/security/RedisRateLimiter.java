@@ -53,10 +53,47 @@ public class RedisRateLimiter {
             return {1, limit - current, math.max(1, ttl)}
             """;
 
+    private static final String DAILY_USER_GLOBAL_SCRIPT = """
+            local userLimit = tonumber(ARGV[1])
+            local globalLimit = tonumber(ARGV[2])
+            local window = tonumber(ARGV[3])
+            local userCurrent = tonumber(redis.call('GET', KEYS[1])) or 0
+            local globalCurrent = tonumber(redis.call('GET', KEYS[2])) or 0
+            if userCurrent >= userLimit then
+                return {0, 0, math.max(1, redis.call('PTTL', KEYS[1]))}
+            end
+            if globalCurrent >= globalLimit then
+                return {0, 0, math.max(1, redis.call('PTTL', KEYS[2]))}
+            end
+            userCurrent = redis.call('INCR', KEYS[1])
+            globalCurrent = redis.call('INCR', KEYS[2])
+            if userCurrent == 1 then redis.call('PEXPIRE', KEYS[1], window) end
+            if globalCurrent == 1 then redis.call('PEXPIRE', KEYS[2], window) end
+            return {1, math.min(userLimit - userCurrent, globalLimit - globalCurrent), window}
+            """;
+
+    private static final String REFUND_DAILY_USER_GLOBAL_SCRIPT = """
+            for i = 1, #KEYS do
+                local current = tonumber(redis.call('GET', KEYS[i]))
+                if current and current > 0 then
+                    if current == 1 then
+                        redis.call('DEL', KEYS[i])
+                    else
+                        redis.call('DECR', KEYS[i])
+                    end
+                end
+            end
+            return 1
+            """;
+
     private static final RedisScript<List> TOKEN_BUCKET_REDIS_SCRIPT =
             new DefaultRedisScript<>(TOKEN_BUCKET_SCRIPT, List.class);
     private static final RedisScript<List> DAILY_LIMIT_REDIS_SCRIPT =
             new DefaultRedisScript<>(DAILY_LIMIT_SCRIPT, List.class);
+    private static final RedisScript<List> DAILY_USER_GLOBAL_REDIS_SCRIPT =
+            new DefaultRedisScript<>(DAILY_USER_GLOBAL_SCRIPT, List.class);
+    private static final RedisScript<Long> REFUND_DAILY_USER_GLOBAL_REDIS_SCRIPT =
+            new DefaultRedisScript<>(REFUND_DAILY_USER_GLOBAL_SCRIPT, Long.class);
 
     private final StringRedisTemplate redisTemplate;
 
@@ -87,21 +124,56 @@ public class RedisRateLimiter {
                 Long.toString(DAILY_WINDOW_MILLIS));
     }
 
-    private Consumption evaluate(RedisScript<List> script, String key, String... arguments) {
+    public Consumption consumeDailyWithGlobal(
+            String userKey, int userLimit, String globalKey, int globalLimit) {
+        if (userLimit < 1 || globalLimit < 1) {
+            throw new IllegalArgumentException("Daily rate limits must be positive");
+        }
         try {
-            List<?> values = redisTemplate.execute(script, List.of(key), (Object[]) arguments);
-            if (values == null || values.size() != 3
-                    || values.stream().anyMatch(value -> !(value instanceof Number)
-                    && !(value instanceof String))) {
-                throw new IllegalStateException("Redis returned an invalid rate-limit result");
-            }
-            return new Consumption(
-                    Long.parseLong(values.get(0).toString()) == 1,
-                    Long.parseLong(values.get(1).toString()),
-                    Long.parseLong(values.get(2).toString()));
+            List<?> values = redisTemplate.execute(
+                    DAILY_USER_GLOBAL_REDIS_SCRIPT,
+                    List.of(userKey, globalKey),
+                    Integer.toString(userLimit),
+                    Integer.toString(globalLimit),
+                    Long.toString(DAILY_WINDOW_MILLIS));
+            return parseConsumption(values);
         } catch (DataAccessException | IllegalStateException | NumberFormatException e) {
             throw new RateLimitUnavailableException(e);
         }
+    }
+
+    public void refundDailyWithGlobal(String userKey, String globalKey) {
+        try {
+            Long refunded = redisTemplate.execute(
+                    REFUND_DAILY_USER_GLOBAL_REDIS_SCRIPT,
+                    List.of(userKey, globalKey));
+            if (refunded == null || refunded != 1L) {
+                throw new IllegalStateException("Redis did not confirm the quota refund");
+            }
+        } catch (DataAccessException | IllegalStateException e) {
+            throw new RateLimitUnavailableException(e);
+        }
+    }
+
+    private Consumption evaluate(RedisScript<List> script, String key, String... arguments) {
+        try {
+            List<?> values = redisTemplate.execute(script, List.of(key), (Object[]) arguments);
+            return parseConsumption(values);
+        } catch (DataAccessException | IllegalStateException | NumberFormatException e) {
+            throw new RateLimitUnavailableException(e);
+        }
+    }
+
+    private Consumption parseConsumption(List<?> values) {
+        if (values == null || values.size() != 3
+                || values.stream().anyMatch(value -> !(value instanceof Number)
+                && !(value instanceof String))) {
+            throw new IllegalStateException("Redis returned an invalid rate-limit result");
+        }
+        return new Consumption(
+                Long.parseLong(values.get(0).toString()) == 1,
+                Long.parseLong(values.get(1).toString()),
+                Long.parseLong(values.get(2).toString()));
     }
 
     public record Consumption(boolean allowed, long remaining, long retryAfterMillis) {

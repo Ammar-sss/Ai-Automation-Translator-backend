@@ -1,6 +1,7 @@
 package com.just.AiAutomationTranslater.translatorservice.vocabulary.service.impl;
 
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.UserService;
 import com.just.AiAutomationTranslater.translatorservice.enums.Language;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.BadRequestException;
@@ -44,6 +45,9 @@ class VocabularyServiceImplTest {
 
     @Mock
     private TermRepository termRepository;
+
+    @Mock
+    private UserRepository userRepository;
 
     @Mock
     private ModelMapper modelMapper;
@@ -138,6 +142,7 @@ class VocabularyServiceImplTest {
         User user = currentUser();
         SaveTermRequest request = saveRequest();
         given(userService.getCurrentUser()).willReturn(user);
+        given(userRepository.findByIdForUpdate(USER_ID)).willReturn(Optional.of(user));
         given(termRepository.existsByTermWordAndUserIdAndSourceLanguageAndTargetLanguage(
                 "hello", USER_ID, Language.ENGLISH, Language.FRENCH)).willReturn(true);
 
@@ -155,8 +160,10 @@ class VocabularyServiceImplTest {
         SaveTermRequest request = saveRequest();
         TermDTO expected = termDTO("hello");
         given(userService.getCurrentUser()).willReturn(user);
+        given(userRepository.findByIdForUpdate(USER_ID)).willReturn(Optional.of(user));
         given(termRepository.existsByTermWordAndUserIdAndSourceLanguageAndTargetLanguage(
                 "hello", USER_ID, Language.ENGLISH, Language.FRENCH)).willReturn(false);
+        given(termRepository.countByUserId(USER_ID)).willReturn(0L);
         given(termRepository.save(any(Term.class))).willAnswer(invocation -> invocation.getArgument(0));
         given(modelMapper.map(any(Term.class), org.mockito.ArgumentMatchers.eq(TermDTO.class)))
                 .willReturn(expected);
@@ -186,6 +193,22 @@ class VocabularyServiceImplTest {
                 .containsExactly("bonjour");
         assertThat(saved.getExampleDefinitions()).allSatisfy(definition ->
                 assertThat(definition.getTerm()).isSameAs(saved));
+    }
+
+    @Test
+    void confirmTermSave_rejectsNewTermAtPerUserLimit() {
+        User user = currentUser();
+        given(userService.getCurrentUser()).willReturn(user);
+        given(userRepository.findByIdForUpdate(USER_ID)).willReturn(Optional.of(user));
+        given(termRepository.existsByTermWordAndUserIdAndSourceLanguageAndTargetLanguage(
+                "hello", USER_ID, Language.ENGLISH, Language.FRENCH)).willReturn(false);
+        given(termRepository.countByUserId(USER_ID)).willReturn(5_000L);
+
+        assertThatThrownBy(() -> vocabularyService.confirmTermSave(saveRequest()))
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("Vocabulary limit reached for this account");
+
+        verify(termRepository, never()).save(any(Term.class));
     }
 
     private User currentUser() {

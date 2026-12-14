@@ -2,6 +2,7 @@ package com.just.AiAutomationTranslater.translatorservice.tts.service.impl;
 
 import com.just.AiAutomationTranslater.translatorservice.enums.Language;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.BadRequestException;
+import com.just.AiAutomationTranslater.translatorservice.security.AiQuotaService;
 import com.just.AiAutomationTranslater.translatorservice.tts.ai.TtsAiClient;
 import com.just.AiAutomationTranslater.translatorservice.tts.dto.TtsRequest;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,7 +23,8 @@ class TtsServiceImplTest {
     private static final String DEFAULT_VOICE_ID = "defaultVoice123";
 
     private final TtsAiClient ttsAiClient = mock(TtsAiClient.class);
-    private final TtsServiceImpl ttsService = new TtsServiceImpl(ttsAiClient);
+    private final AiQuotaService aiQuotaService = mock(AiQuotaService.class);
+    private final TtsServiceImpl ttsService = new TtsServiceImpl(ttsAiClient, aiQuotaService);
 
     @BeforeEach
     void setUp() {
@@ -40,6 +42,7 @@ class TtsServiceImplTest {
 
         assertThat(result).isSameAs(expectedAudio);
         verify(ttsAiClient).synthesize("hello there", DEFAULT_VOICE_ID);
+        verify(aiQuotaService).consumeTtsDailyQuota();
     }
 
     @Test
@@ -63,6 +66,19 @@ class TtsServiceImplTest {
                 .hasMessage("Voice not allowed");
 
         verifyNoInteractions(ttsAiClient);
+        verifyNoInteractions(aiQuotaService);
+    }
+
+    @Test
+    void generateSpeech_refundsQuotaWhenProviderFails() {
+        when(ttsAiClient.synthesize("hello", DEFAULT_VOICE_ID))
+                .thenThrow(new IllegalStateException("provider unavailable"));
+
+        assertThatThrownBy(() -> ttsService.generateSpeech(request("hello", null)))
+                .isInstanceOf(IllegalStateException.class);
+
+        verify(aiQuotaService).consumeTtsDailyQuota();
+        verify(aiQuotaService).refundTtsDailyQuota();
     }
 
     private TtsRequest request(String text, String voiceId) {

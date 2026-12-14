@@ -37,3 +37,7 @@ build/
 .idea/
 .docx-work/
 .mcp.json
+
+### Local k6 test artifacts ###
+/users.json
+/local-*-summary.json

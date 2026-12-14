@@ -184,4 +184,58 @@ class UserServiceImplTest {
         verify(refreshTokenRepository).revokeAllByUserEmail(eq("target@example.com"), any(Instant.class));
         verify(userRepository, never()).save(any(User.class));
     }
+
+    @Test
+    void deactivateUserByIdRejectsDeactivatingCurrentAdministrator() {
+        currentUser.setRoles(new java.util.HashSet<>(currentUser.getRoles()));
+        currentUser.getRoles().add(Role.builder().id(1L).roleName("ADMIN").build());
+        given(userRepository.findById(10L)).willReturn(Optional.of(currentUser));
+
+        assertThatThrownBy(() -> userService.deActivateUserByID(10L))
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("Administrators cannot deactivate their own account");
+
+        verify(userRepository, never()).disableIfEnabled(10L);
+    }
+
+    @Test
+    void deactivateUserByIdRejectsDeactivatingLastEnabledAdministrator() {
+        Role adminRole = Role.builder().id(1L).roleName("ADMIN").build();
+        User lastAdmin = User.builder()
+                .id(20L)
+                .email("last-admin@example.com")
+                .enabled(true)
+                .roles(Set.of(adminRole))
+                .build();
+        given(userRepository.findById(20L)).willReturn(Optional.of(lastAdmin));
+        given(roleRepository.findAdminRolesForUpdate()).willReturn(List.of(adminRole));
+        given(userRepository.countEnabledUsersWithAnyRole(List.of(1L))).willReturn(1L);
+
+        assertThatThrownBy(() -> userService.deActivateUserByID(20L))
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("Cannot deactivate the last enabled administrator");
+
+        verify(roleRepository).findAdminRolesForUpdate();
+        verify(userRepository, never()).disableIfEnabled(20L);
+    }
+
+    @Test
+    void deactivateUserByIdAllowsDeactivatingAdminWhenAnotherEnabledAdminRemains() {
+        Role adminRole = Role.builder().id(1L).roleName("ADMIN").build();
+        User otherAdmin = User.builder()
+                .id(20L)
+                .email("other-admin@example.com")
+                .enabled(true)
+                .roles(Set.of(adminRole))
+                .build();
+        given(userRepository.findById(20L)).willReturn(Optional.of(otherAdmin));
+        given(roleRepository.findAdminRolesForUpdate()).willReturn(List.of(adminRole));
+        given(userRepository.countEnabledUsersWithAnyRole(List.of(1L))).willReturn(2L);
+        given(userRepository.disableIfEnabled(20L)).willReturn(1);
+
+        userService.deActivateUserByID(20L);
+
+        verify(userRepository).disableIfEnabled(20L);
+        verify(refreshTokenRepository).revokeAllByUserEmail(eq("other-admin@example.com"), any(Instant.class));
+    }
 }

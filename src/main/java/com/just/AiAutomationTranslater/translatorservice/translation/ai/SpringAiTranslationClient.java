@@ -2,6 +2,7 @@ package com.just.AiAutomationTranslater.translatorservice.translation.ai;
 
 import com.just.AiAutomationTranslater.translatorservice.exceptions.TranslationAiException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnrecognizedTermException;
+import com.just.AiAutomationTranslater.translatorservice.security.AiQuotaService;
 import com.just.AiAutomationTranslater.translatorservice.translation.dto.AiResponse;
 import com.just.AiAutomationTranslater.translatorservice.translation.dto.TranslateRequest;
 import lombok.RequiredArgsConstructor;
@@ -18,6 +19,7 @@ import org.springframework.stereotype.Component;
 public class SpringAiTranslationClient implements TranslationAiClient {
 
     private final ChatClient chatClient;
+    private final AiQuotaService aiQuotaService;
 
     @Value("classpath:/prompts/translate-term.st")
     private Resource promptTemplate;
@@ -29,8 +31,10 @@ public class SpringAiTranslationClient implements TranslationAiClient {
             sync = true,
             key = "#r.termWord + ':' + #r.sourceLanguage + ':' + #r.targetLanguage")
     public AiResponse translate(TranslateRequest r) {
+        aiQuotaService.consumeTranslationDailyQuota();
+        AiResponse response;
         try {
-            AiResponse response = chatClient.prompt()
+            response = chatClient.prompt()
                     .user(u -> u.text(promptTemplate)
                             .param("term", r.getTermWord())
                             .param("source", r.getSourceLanguage().name())
@@ -43,18 +47,20 @@ public class SpringAiTranslationClient implements TranslationAiClient {
                 throw new TranslationAiException("AI returned an empty or invalid response");
             }
 
-            if (response.getTermDefinitions().stream()
-                    .anyMatch(d -> d != null && UNRECOGNIZED.equalsIgnoreCase(d.trim()))) {
-                throw new UnrecognizedTermException("The term could not be recognized");
-            }
-            return response;
-
-        } catch (TranslationAiException | UnrecognizedTermException e) {
+        } catch (TranslationAiException e) {
+            aiQuotaService.refundTranslationDailyQuota();
             throw e;
         } catch (Exception e) {
+            aiQuotaService.refundTranslationDailyQuota();
             log.error("AI translation failed ({} -> {})",
                     r.getSourceLanguage(), r.getTargetLanguage(), e);
             throw new TranslationAiException("Translation temporarily unavailable");
         }
+
+        if (response.getTermDefinitions().stream()
+                .anyMatch(d -> d != null && UNRECOGNIZED.equalsIgnoreCase(d.trim()))) {
+            throw new UnrecognizedTermException("The term could not be recognized");
+        }
+        return response;
     }
 }

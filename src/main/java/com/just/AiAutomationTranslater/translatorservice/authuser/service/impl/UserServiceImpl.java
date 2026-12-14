@@ -124,10 +124,7 @@ public class UserServiceImpl implements UserService {
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException("User not found"));
 
-        if (userRepository.disableIfEnabled(id) == 0) {
-            throw new ConflictException("User already deActivate");
-        }
-        refreshTokenRepository.revokeAllByUserEmail(user.getEmail(), Instant.now());
+        deactivateAccount(user);
     }
 
     @Override
@@ -147,6 +144,15 @@ public class UserServiceImpl implements UserService {
         User user = userRepository.findByEmail(normalize(email))
                 .orElseThrow(() -> new NotFoundException("User not found"));
 
+        deactivateAccount(user);
+    }
+
+    private void deactivateAccount(User user) {
+        if (Objects.equals(getCurrentUser().getId(), user.getId())) {
+            throw new ConflictException("Administrators cannot deactivate their own account");
+        }
+
+        preventDeactivatingLastEnabledAdmin(user);
         if (userRepository.disableIfEnabled(user.getId()) == 0) {
             throw new ConflictException("User already deActivate");
         }
@@ -176,6 +182,22 @@ public class UserServiceImpl implements UserService {
         List<Long> adminRoleIds = adminRoles.stream().map(Role::getId).toList();
         if (userRepository.countEnabledUsersWithAnyRole(adminRoleIds) <= 1) {
             throw new ConflictException("Cannot delete the last enabled administrator");
+        }
+    }
+
+    private void preventDeactivatingLastEnabledAdmin(User user) {
+        if (!user.isEnabled() || !hasAdminRole(user)) {
+            return;
+        }
+
+        List<Role> adminRoles = roleRepository.findAdminRolesForUpdate();
+        if (adminRoles.isEmpty()) {
+            throw new IllegalStateException("No administrator role is configured");
+        }
+
+        List<Long> adminRoleIds = adminRoles.stream().map(Role::getId).toList();
+        if (userRepository.countEnabledUsersWithAnyRole(adminRoleIds) <= 1) {
+            throw new ConflictException("Cannot deactivate the last enabled administrator");
         }
     }
 

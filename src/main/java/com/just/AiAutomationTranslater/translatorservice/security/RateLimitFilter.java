@@ -39,26 +39,20 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private final ObjectMapper objectMapper;
     private final RedisRateLimiter redisRateLimiter;
     private final int registerIpDaily;
-    private final int translateUserDaily;
-    private final int ttsUserDaily;
-    private final int translateGlobalDaily;
-    private final int ttsGlobalDaily;
+    private final int dataReadPerUserMinute;
+    private final int dataWritePerUserMinute;
 
     public RateLimitFilter(
             ObjectMapper objectMapper,
             RedisRateLimiter redisRateLimiter,
-            @Value("${app.quota.translate-per-user-daily:300}") int translateUserDaily,
-            @Value("${app.quota.tts-per-user-daily:100}") int ttsUserDaily,
-            @Value("${app.quota.translate-global-daily:5000}") int translateGlobalDaily,
-            @Value("${app.quota.tts-global-daily:2000}") int ttsGlobalDaily,
-            @Value("${app.quota.register-per-ip-daily:20}") int registerIpDaily) {
+            @Value("${app.quota.register-per-ip-daily:20}") int registerIpDaily,
+            @Value("${app.quota.data-read-per-user-minute:120}") int dataReadPerUserMinute,
+            @Value("${app.quota.data-write-per-user-minute:30}") int dataWritePerUserMinute) {
         this.objectMapper = objectMapper;
         this.redisRateLimiter = redisRateLimiter;
-        this.translateUserDaily = translateUserDaily;
-        this.ttsUserDaily = ttsUserDaily;
-        this.translateGlobalDaily = translateGlobalDaily;
-        this.ttsGlobalDaily = ttsGlobalDaily;
         this.registerIpDaily = registerIpDaily;
+        this.dataReadPerUserMinute = dataReadPerUserMinute;
+        this.dataWritePerUserMinute = dataWritePerUserMinute;
     }
 
     @Override
@@ -143,26 +137,49 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
 
         if (path.equals("/api/v1/translate")) {
+            boolean authenticated = isAuthenticatedRequest();
             return new RateLimitSpec(
-                    KEY_PREFIX + "minute:translate:" + getRateLimitUserKey(request),
-                    20,
+                    KEY_PREFIX + "minute:translate:"
+                            + (authenticated ? getRateLimitUserKey(request) : "ip:" + getClientIpKey(request)),
+                    authenticated ? 20 : 5,
                     Duration.ofMinutes(1));
         }
 
         if (path.startsWith("/api/v1/tts/") || path.equals("/api/v1/tts")) {
+            boolean authenticated = isAuthenticatedRequest();
             return new RateLimitSpec(
-                    KEY_PREFIX + "minute:tts:" + getRateLimitUserKey(request),
-                    10,
+                    KEY_PREFIX + "minute:tts:"
+                            + (authenticated ? getRateLimitUserKey(request) : "ip:" + getClientIpKey(request)),
+                    authenticated ? 10 : 5,
+                    Duration.ofMinutes(1));
+        }
+
+        if (isDataRoute(path)) {
+            boolean read = request.getMethod().equals("GET") || request.getMethod().equals("HEAD");
+            return new RateLimitSpec(
+                    KEY_PREFIX + "minute:data:" + (read ? "read:" : "write:")
+                            + getRateLimitUserKey(request),
+                    read ? dataReadPerUserMinute : dataWritePerUserMinute,
                     Duration.ofMinutes(1));
         }
 
         return null;
     }
 
+    private boolean isDataRoute(String path) {
+        return isRoute(path, "/api/v1/vocabulary")
+                || isRoute(path, "/api/v1/users")
+                || isRoute(path, "/api/v1/admin")
+                || isRoute(path, "/api/v1/roles");
+    }
+
+    private boolean isRoute(String path, String prefix) {
+        return path.equals(prefix) || path.startsWith(prefix + "/");
+    }
+
     private String getRateLimitUserKey(HttpServletRequest request) {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && auth.isAuthenticated()
-                && !(auth instanceof AnonymousAuthenticationToken)) {
+        if (isAuthenticatedRequest()) {
             if (auth.getPrincipal() instanceof AuthUser authUser
                     && authUser.getUser().getId() != null) {
                 return "user:" + authUser.getUser().getId();
@@ -172,6 +189,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
             }
         }
         return "ip:" + getClientIpKey(request);
+    }
+
+    private boolean isAuthenticatedRequest() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.isAuthenticated()
+                && !(auth instanceof AnonymousAuthenticationToken);
     }
 
     private String getClientIpKey(HttpServletRequest request) {
@@ -184,32 +207,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
                     KEY_PREFIX + "daily:register:" + getClientIpKey(request),
                     registerIpDaily);
         }
-
-        boolean translate = path.equals("/api/v1/translate");
-        boolean tts = path.equals("/api/v1/tts") || path.startsWith("/api/v1/tts/");
-        if (!translate && !tts) {
-            return null;
-        }
-
-        String userKey = getRateLimitUserKey(request);
-        RedisRateLimiter.Consumption userLimit = translate
-                ? redisRateLimiter.consumeDaily(
-                        KEY_PREFIX + "daily:translate:user:" + userKey,
-                        translateUserDaily)
-                : redisRateLimiter.consumeDaily(
-                        KEY_PREFIX + "daily:tts:user:" + userKey,
-                        ttsUserDaily);
-        if (!userLimit.allowed()) {
-            return userLimit;
-        }
-
-        return translate
-                ? redisRateLimiter.consumeDaily(
-                        KEY_PREFIX + "daily:translate:global",
-                        translateGlobalDaily)
-                : redisRateLimiter.consumeDaily(
-                        KEY_PREFIX + "daily:tts:global",
-                        ttsGlobalDaily);
+        return null;
     }
 
     private record RateLimitSpec(String key, int capacity, Duration refillPeriod) {

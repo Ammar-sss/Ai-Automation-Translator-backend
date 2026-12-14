@@ -1,5 +1,6 @@
 package com.just.AiAutomationTranslater.translatorservice.exceptions;
 
+import com.just.AiAutomationTranslater.translatorservice.security.DailyQuotaExceededException;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
@@ -28,6 +29,26 @@ class GlobalExceptionsHandlerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().getMessage()).isEqualTo("Invalid request");
+    }
+
+    @Test
+    void dailyQuotaExceededReturnsRetryableTooManyRequestsResponse() {
+        var response = handler.handleDailyQuotaExceeded(new DailyQuotaExceededException(60_000));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(response.getHeaders().getFirst("Retry-After")).isEqualTo("60");
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getStatusCode()).isEqualTo(429);
+    }
+
+    @Test
+    void rateLimiterUnavailableReturnsRetryableServiceUnavailableResponse() {
+        var response = handler.handleRateLimitUnavailable();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(response.getHeaders().getFirst("Retry-After")).isEqualTo("5");
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getStatusCode()).isEqualTo(503);
     }
 
     @Test

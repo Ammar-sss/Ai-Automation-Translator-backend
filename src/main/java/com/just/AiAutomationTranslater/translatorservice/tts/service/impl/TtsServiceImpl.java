@@ -1,6 +1,7 @@
 package com.just.AiAutomationTranslater.translatorservice.tts.service.impl;
 
 import com.just.AiAutomationTranslater.translatorservice.exceptions.BadRequestException;
+import com.just.AiAutomationTranslater.translatorservice.security.AiQuotaService;
 import com.just.AiAutomationTranslater.translatorservice.tts.ai.TtsAiClient;
 import com.just.AiAutomationTranslater.translatorservice.tts.dto.TtsRequest;
 import com.just.AiAutomationTranslater.translatorservice.tts.service.TtsService;
@@ -19,6 +20,7 @@ import java.util.Set;
 public class TtsServiceImpl implements TtsService {
 
     private final TtsAiClient ttsAiClient;
+    private final AiQuotaService aiQuotaService;
 
     @Value("${elevenlabs.voice-id:JBFqnCBsd6RMkjVDRZzb}")
     private String defaultVoiceId;
@@ -41,6 +43,12 @@ public class TtsServiceImpl implements TtsService {
         }
 
         log.info("Generating TTS for language [{}] using voice [{}]", request.getLanguage(), voiceId);
-        return ttsAiClient.synthesize(request.getText().trim(), voiceId);
+        aiQuotaService.consumeTtsDailyQuota();
+        try {
+            return ttsAiClient.synthesize(request.getText().trim(), voiceId);
+        } catch (RuntimeException e) {
+            aiQuotaService.refundTtsDailyQuota();
+            throw e;
+        }
     }
 }

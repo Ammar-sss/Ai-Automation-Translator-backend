@@ -9,7 +9,7 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.repository.Use
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.AuthService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.EmailVerificationService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.RefreshTokenService;
-import com.just.AiAutomationTranslater.translatorservice.exceptions.BadRequestException;
+import com.just.AiAutomationTranslater.translatorservice.authuser.security.PasswordPolicy;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
 import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
@@ -52,33 +52,6 @@ public class AuthServiceImpl implements AuthService {
     void initDummyHash() {
         // Same encoder, so the same cost: a missing user takes as long as a real one.
         dummyPasswordHash = passwordEncoder.encode(UUID.randomUUID().toString());
-    }
-
-    /**
-     * Validates password strength.
-     * Password must contain at least:
-     * - 8 characters
-     * - 1 uppercase letter
-     * - 1 lowercase letter
-     * - 1 digit
-     * - 1 special character
-     */
-    private void validatePasswordStrength(String password) {
-        if (password == null || password.length() < 8) {
-            throw new BadRequestException("Password must be at least 8 characters long");
-        }
-        if (!password.matches(".*[A-Z].*")) {
-            throw new BadRequestException("Password must contain at least one uppercase letter");
-        }
-        if (!password.matches(".*[a-z].*")) {
-            throw new BadRequestException("Password must contain at least one lowercase letter");
-        }
-        if (!password.matches(".*\\d.*")) {
-            throw new BadRequestException("Password must contain at least one digit");
-        }
-        if (!password.matches(".*[!@#$%^&*(),.?\":{}|<>].*")) {
-            throw new BadRequestException("Password must contain at least one special character");
-        }
     }
 
     @Override
@@ -151,7 +124,7 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void register(RegisterRequest registerRequest) {
-        validatePasswordStrength(registerRequest.getPassword());
+        PasswordPolicy.validate(registerRequest.getPassword());
         String encodedPassword = passwordEncoder.encode(registerRequest.getPassword()); // slow, no connection held
         try {
             transactionTemplate.execute(_ -> {
@@ -189,20 +162,10 @@ public class AuthServiceImpl implements AuthService {
             }
 
             if (emailVerificationService.isDailyCapReached(user)) {
-                // Cap reached: change nothing, send nothing. Overwriting credentials while an
-                // older code is still valid would let that code bind the new credentials.
                 return;
             }
 
-            // Unverified = ownership never proven. Latest registration wins, so a
-            // squatter's credentials can't survive the real owner signing up.
-            user.setUsername(registerRequest.getUsername());
-            user.setPassword(encodedPassword);
-            user.setFailedAttempts(0);
-            user.setLockUntil(null);
-            userRepository.save(user);
-
-            refreshTokenRepository.revokeAllByUserEmail(user.getEmail(), Instant.now()); // defense in depth
+            // Until the address is verified, a duplicate registration must not replace credentials.
             emailVerificationService.issueVerificationCode(user);
 
             return;

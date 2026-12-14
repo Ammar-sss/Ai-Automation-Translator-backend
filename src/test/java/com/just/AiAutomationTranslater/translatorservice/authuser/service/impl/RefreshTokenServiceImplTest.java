@@ -262,6 +262,29 @@ class RefreshTokenServiceImplTest {
     }
 
     @Test
+    void refreshToken_whenLoggedOutTokenIsReusedRevokesAllSessions() {
+        String oldToken = "logged-out-refresh-token";
+        Claims claims = mock(Claims.class);
+        RefreshToken loggedOutToken = RefreshToken.builder()
+                .token(TokenHasher.sha256(oldToken))
+                .userEmail("user@example.com")
+                .expiryDate(Instant.now().plusSeconds(600))
+                .revoked(true)
+                .revokedDate(Instant.now())
+                .build();
+        given(jwtService.parseRefreshClaims(oldToken)).willReturn(claims);
+        given(claims.getSubject()).willReturn("user@example.com");
+        given(refreshTokenRepository.findByToken(TokenHasher.sha256(oldToken)))
+                .willReturn(Optional.of(loggedOutToken));
+
+        assertThatThrownBy(() -> refreshTokenService.refreshToken(oldToken))
+                .isInstanceOf(UnauthorizedAccessException.class)
+                .hasMessage("Revoked token reused. Session terminated.");
+
+        verify(refreshTokenRepository).revokeAllByUserEmail(eq("user@example.com"), any(Instant.class));
+    }
+
+    @Test
     void refreshToken_whenStoredTokenIsExpired_rejectsWithoutCreatingReplacement() {
         String refreshToken = "expired-refresh-token";
         Claims claims = mock(Claims.class);
