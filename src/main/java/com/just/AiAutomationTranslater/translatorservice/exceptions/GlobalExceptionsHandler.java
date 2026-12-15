@@ -1,6 +1,8 @@
 package com.just.AiAutomationTranslater.translatorservice.exceptions;
 
 import com.just.AiAutomationTranslater.translatorservice.res.Response;
+import com.just.AiAutomationTranslater.translatorservice.security.DailyQuotaExceededException;
+import com.just.AiAutomationTranslater.translatorservice.security.RateLimitUnavailableException;
 import lombok.extern.slf4j.Slf4j;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -105,6 +107,23 @@ public class GlobalExceptionsHandler {
         return buildResponseEntity(HttpStatus.BAD_REQUEST, "Invalid request");
     }
 
+    @ExceptionHandler(DailyQuotaExceededException.class)
+    public ResponseEntity<Response<Void>> handleDailyQuotaExceeded(DailyQuotaExceededException ex) {
+        long retryAfterSeconds = Math.max(1, (ex.getRetryAfterMillis() + 999) / 1_000);
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header("Retry-After", Long.toString(retryAfterSeconds))
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Response.message(429, ex.getMessage()));
+    }
+
+    @ExceptionHandler(RateLimitUnavailableException.class)
+    public ResponseEntity<Response<Void>> handleRateLimitUnavailable() {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header("Retry-After", "5")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Response.message(503, "Request protection is temporarily unavailable."));
+    }
+
     @ExceptionHandler(UnauthorizedAccessException.class)
     public ResponseEntity<Response<Void>> handleUnauthorizedAccessException(UnauthorizedAccessException ex) {
         return buildResponseEntity(HttpStatus.UNAUTHORIZED, ex.getMessage());
@@ -127,14 +146,24 @@ public class GlobalExceptionsHandler {
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<Response<Void>> handleDataIntegrity(DataIntegrityViolationException ex) {
-        log.warn("Data integrity violation", ex);
+        log.warn("Data integrity violation; constraint={}", constraintName(ex));
         return buildResponseEntity(HttpStatus.CONFLICT, "Data conflicts with an existing record");
     }
 
     @ExceptionHandler(ConstraintViolationException.class)
     public ResponseEntity<Response<Void>> handleConstraintViolation(ConstraintViolationException ex) {
-        log.warn("Database constraint violation", ex);
+        log.warn("Database constraint violation; constraint={}", constraintName(ex));
         return buildResponseEntity(HttpStatus.CONFLICT, "Data conflicts with an existing record");
+    }
+
+    private String constraintName(Throwable exception) {
+        for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConstraintViolationException violation
+                    && violation.getConstraintName() != null) {
+                return violation.getConstraintName();
+            }
+        }
+        return "unknown";
     }
 
     @ExceptionHandler({

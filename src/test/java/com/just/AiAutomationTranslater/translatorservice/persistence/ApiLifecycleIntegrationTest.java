@@ -6,6 +6,7 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
 import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
 import com.just.AiAutomationTranslater.translatorservice.role.repository.RoleRepository;
+import com.just.AiAutomationTranslater.translatorservice.security.AiQuotaService;
 import com.just.AiAutomationTranslater.translatorservice.translation.dto.AiResponse;
 import com.just.AiAutomationTranslater.translatorservice.tts.ai.TtsAiClient;
 import jakarta.mail.Session;
@@ -72,6 +73,9 @@ class ApiLifecycleIntegrationTest {
     private TtsAiClient ttsAiClient;
 
     @MockitoBean
+    private AiQuotaService aiQuotaService;
+
+    @MockitoBean
     private StringRedisTemplate redisTemplate;
 
     @MockitoBean
@@ -133,6 +137,17 @@ class ApiLifecycleIntegrationTest {
         assertThat(vocabulary.getResponse().getStatus()).isEqualTo(200);
         assertThat(json(vocabulary).path("statusCode").asInt()).isEqualTo(200);
 
+        MvcResult savedTerm = mockMvc.perform(post("/api/v1/vocabulary")
+                        .header("Authorization", "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"termWord":"integration-term","sourceLanguage":"ENGLISH",
+                                 "targetLanguage":"FRENCH","termDefinitions":["definition"]}
+                                """))
+                .andReturn();
+        assertThat(savedTerm.getResponse().getStatus()).isEqualTo(200);
+        assertThat(json(savedTerm).path("data").path("termWord").asText()).isEqualTo("integration-term");
+
         String translationPayload = """
                 {"termWord":"hello","sourceLanguage":"ENGLISH","targetLanguage":"FRENCH"}
                 """;
@@ -150,6 +165,7 @@ class ApiLifecycleIntegrationTest {
         assertThat(json(firstTranslation).path("data").path("termWord").asText()).isEqualTo("hello");
         assertThat(cachedTranslation.getResponse().getStatus()).isEqualTo(200);
         verify(chatClient, times(1)).prompt();
+        verify(aiQuotaService, times(1)).consumeTranslationDailyQuota();
 
         byte[] expectedAudio = {1, 2, 3, 4};
         given(ttsAiClient.synthesize("Hello", "testVoice123")).willReturn(expectedAudio);
@@ -175,6 +191,7 @@ class ApiLifecycleIntegrationTest {
         assertThat(firstSpeech.getResponse().getContentAsByteArray()).containsExactly(expectedAudio);
         assertThat(cachedSpeech.getResponse().getContentAsByteArray()).containsExactly(expectedAudio);
         verify(ttsAiClient, times(1)).synthesize("Hello", "testVoice123");
+        verify(aiQuotaService, times(1)).consumeTtsDailyQuota();
 
         MvcResult refresh = mockMvc.perform(post("/api/v1/auth/refresh")
                         .contentType(MediaType.APPLICATION_JSON)

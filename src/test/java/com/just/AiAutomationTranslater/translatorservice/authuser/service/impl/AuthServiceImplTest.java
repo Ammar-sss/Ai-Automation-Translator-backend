@@ -465,23 +465,21 @@ class AuthServiceImplTest {
         }
 
         @Test
-        @DisplayName("register_whenUnverifiedEmailExists_overwritesUserAndIssuesNewCode")
-        void register_whenUnverifiedEmailExists_overwritesUserAndIssuesNewCode() {
+        @DisplayName("register_whenUnverifiedEmailExistsPreservesCredentialsAndIssuesNewCode")
+        void register_whenUnverifiedEmailExistsPreservesCredentialsAndIssuesNewCode() {
             // Arrange
             testUser.setEmailVerified(false);
             testUser.setUsername("olduser");
             given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
             given(emailVerificationService.isDailyCapReached(testUser)).willReturn(false);
-            given(passwordEncoder.encode(testPassword)).willReturn("new-encoded-password");
-
             // Act
             authService.register(validRegisterRequest);
 
             // Assert
-            verify(userRepository).save(testUser);
-            assertThat(testUser.getUsername()).isEqualTo("testuser");
-            assertThat(testUser.getPassword()).isEqualTo("new-encoded-password");
-            verify(refreshTokenRepository).revokeAllByUserEmail(eq(testEmail), any(Instant.class));
+            verify(userRepository, never()).save(testUser);
+            assertThat(testUser.getUsername()).isEqualTo("olduser");
+            assertThat(testUser.getPassword()).isEqualTo("encoded-password");
+            verify(refreshTokenRepository, never()).revokeAllByUserEmail(any(), any(Instant.class));
             verify(emailVerificationService).issueVerificationCode(testUser);
         }
 

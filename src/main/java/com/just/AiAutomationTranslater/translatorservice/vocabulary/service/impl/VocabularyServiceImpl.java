@@ -1,6 +1,7 @@
 package com.just.AiAutomationTranslater.translatorservice.vocabulary.service.impl;
 
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.UserService;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.BadRequestException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.ConflictException;
@@ -15,6 +16,7 @@ import com.just.AiAutomationTranslater.translatorservice.vocabulary.repository.T
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.service.VocabularyService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.modelmapper.ModelMapper;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -29,9 +31,12 @@ import org.springframework.transaction.annotation.Transactional;
 public class VocabularyServiceImpl implements  VocabularyService {
 
     private final TermRepository termRepository;
+    private final UserRepository userRepository;
     private final ModelMapper modelMapper;
     private final UserService userService;
 
+    @Value("${app.vocabulary.max-terms-per-user:5000}")
+    private int maxTermsPerUser = 5_000;
 
     @Override
     @Transactional(readOnly = true)
@@ -76,11 +81,16 @@ public class VocabularyServiceImpl implements  VocabularyService {
     @Override
     @Transactional
     public TermDTO confirmTermSave(SaveTermRequest req) {
-        User user = userService.getCurrentUser();
+        User currentUser = userService.getCurrentUser();
+        User user = userRepository.findByIdForUpdate(currentUser.getId())
+                .orElseThrow(() -> new NotFoundException("User not found"));
 
         if (termRepository.existsByTermWordAndUserIdAndSourceLanguageAndTargetLanguage(
                 req.getTermWord(), user.getId(), req.getSourceLanguage(), req.getTargetLanguage())) {
             throw new ConflictException("Term already exists for this language pair");
+        }
+        if (termRepository.countByUserId(user.getId()) >= maxTermsPerUser) {
+            throw new ConflictException("Vocabulary limit reached for this account");
         }
 
         Term term = Term.builder()

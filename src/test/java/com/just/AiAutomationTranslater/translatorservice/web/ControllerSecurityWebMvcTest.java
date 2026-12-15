@@ -63,6 +63,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 @WebMvcTest(controllers = {
         AuthController.class,
@@ -193,6 +194,19 @@ class ControllerSecurityWebMvcTest {
         assertThat(readJson(oversized).path("statusCode").asInt()).isEqualTo(400);
         assertThat(nullByte.getResponse().getStatus()).isEqualTo(400);
         assertThat(readJson(nullByte).path("statusCode").asInt()).isEqualTo(400);
+    }
+
+    @Test
+    @WithMockUser
+    void profileValidationRejectsNullByteUsername() throws Exception {
+        MvcResult result = mockMvc.perform(put("/api/v1/users/me")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", "bad" + (char) 0 + "name"))))
+                .andReturn();
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(400);
+        assertThat(readJson(result).path("statusCode").asInt()).isEqualTo(400);
     }
 
     @Test

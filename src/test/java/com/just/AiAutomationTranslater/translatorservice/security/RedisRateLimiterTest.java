@@ -53,6 +53,36 @@ class RedisRateLimiterTest {
     }
 
     @Test
+    void consumeDailyWithGlobalReservesUserAndGlobalQuotaAtomically() {
+        given(redisTemplate.execute(
+                any(RedisScript.class), anyList(), any(Object[].class)))
+                .willReturn(List.of(1L, 4L, 86_400_000L));
+
+        RedisRateLimiter.Consumption result = rateLimiter.consumeDailyWithGlobal(
+                "rate:daily:translate:user:123", 10, "rate:daily:translate:global", 50);
+
+        assertThat(result).isEqualTo(new RedisRateLimiter.Consumption(true, 4, 86_400_000));
+        verify(redisTemplate).execute(
+                any(RedisScript.class),
+                org.mockito.ArgumentMatchers.eq(List.of(
+                        "rate:daily:translate:user:123", "rate:daily:translate:global")),
+                org.mockito.ArgumentMatchers.eq("10"),
+                org.mockito.ArgumentMatchers.eq("50"),
+                org.mockito.ArgumentMatchers.eq("86400000"));
+    }
+
+    @Test
+    void refundDailyWithGlobalRunsAtomicRefundScript() {
+        given(redisTemplate.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+                .willReturn(1L);
+
+        rateLimiter.refundDailyWithGlobal(
+                "rate:daily:translate:user:123", "rate:daily:translate:global");
+
+        verify(redisTemplate).execute(any(RedisScript.class), anyList(), any(Object[].class));
+    }
+
+    @Test
     void consume_rejectsRequestWhenRedisIsUnavailable() {
         given(redisTemplate.execute(
                 any(RedisScript.class), anyList(), any(Object[].class)))

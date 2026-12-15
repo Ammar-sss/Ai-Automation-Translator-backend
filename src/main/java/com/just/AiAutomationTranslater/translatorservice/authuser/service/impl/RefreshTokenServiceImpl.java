@@ -59,7 +59,7 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
             }
 
             if (storedToken.isRevoked()) {
-                if (wasRecentlyRotated(storedToken, Instant.now())) {
+                if (shouldRevokeAllSessionsForReusedToken(storedToken, Instant.now())) {
                     refreshTokenRepository.revokeAllByUserEmail(storedToken.getUserEmail(), Instant.now());
                 }
                 throw new UnauthorizedAccessException("Revoked token reused. Session terminated.");
@@ -83,7 +83,7 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
                     hashedToken, Instant.now(), hashedNewRefreshToken) == 0) {
                 RefreshToken latestToken = refreshTokenRepository.findByToken(hashedToken)
                         .orElse(storedToken);
-                if (wasRecentlyRotated(latestToken, Instant.now())) {
+                if (shouldRevokeAllSessionsForReusedToken(latestToken, Instant.now())) {
                     refreshTokenRepository.revokeAllByUserEmail(storedToken.getUserEmail(), Instant.now());
                 }
                 throw new UnauthorizedAccessException("Revoked token reused. Session terminated.");
@@ -97,7 +97,8 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         }
     }
 
-    private boolean wasRecentlyRotated(RefreshToken token, Instant now) {
+    private boolean shouldRevokeAllSessionsForReusedToken(RefreshToken token, Instant now) {
+        // A logout-revoked token has no replacement; its reuse intentionally revokes all sessions.
         return token.getReplacedByToken() == null
                 || token.getRevokedDate() == null
                 || !token.getRevokedDate().isAfter(now.minusSeconds(ROTATION_GRACE_SECONDS));

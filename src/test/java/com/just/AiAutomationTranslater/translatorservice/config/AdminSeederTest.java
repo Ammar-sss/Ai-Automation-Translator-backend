@@ -13,6 +13,8 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.boot.ApplicationArguments;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -38,6 +40,9 @@ class AdminSeederTest {
 
     @Mock
     private PasswordEncoder passwordEncoder;
+
+    @Mock
+    private Environment environment;
 
     @InjectMocks
     private AdminSeeder adminSeeder;
@@ -117,5 +122,29 @@ class AdminSeederTest {
                 .hasMessage("USER role not found");
 
         verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    void run_inProductionRejectsPlaceholderAdminPassword() {
+        given(environment.acceptsProfiles(any(Profiles.class))).willReturn(true);
+        ReflectionTestUtils.setField(adminSeeder, "adminPassword", "change_me");
+
+        assertThatThrownBy(() -> adminSeeder.run(mock(ApplicationArguments.class)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Production admin credentials must be explicitly configured");
+
+        verify(userRepository, never()).existsByEmail(anyString());
+    }
+
+    @Test
+    void run_inProductionRejectsWeakAdminPassword() {
+        given(environment.acceptsProfiles(any(Profiles.class))).willReturn(true);
+        ReflectionTestUtils.setField(adminSeeder, "adminPassword", "weakpassword");
+
+        assertThatThrownBy(() -> adminSeeder.run(mock(ApplicationArguments.class)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Production admin password does not meet the password policy");
+
+        verify(userRepository, never()).existsByEmail(anyString());
     }
 }

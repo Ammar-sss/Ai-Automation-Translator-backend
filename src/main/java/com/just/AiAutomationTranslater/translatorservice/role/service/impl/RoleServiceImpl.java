@@ -36,7 +36,7 @@ public class RoleServiceImpl implements RoleService {
     @Transactional
     public RoleDTO createRole(RoleDTO roleDTO) {
         String roleName = roleDTO.getRoleName().trim();
-        log.info("Create role: {}", roleName);
+        log.info("Create role requested");
 
         if (isSystemRole(roleName) || roleRepository.existsByRoleName(roleName)) {
             throw new ConflictException("Role already exists");
@@ -54,7 +54,7 @@ public class RoleServiceImpl implements RoleService {
     @Transactional
     public RoleDTO updateRole(Long id, RoleDTO roleDTO) {
         String roleName = roleDTO.getRoleName().trim();
-        log.info("Update role: {}", roleName);
+        log.info("Update role requested");
 
         Role existingRole = roleRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException("Role not found"));
@@ -110,9 +110,6 @@ public class RoleServiceImpl implements RoleService {
 
     @Override
     public RoleDTO getRoleByName(String name) {
-
-        log.info("get role by role name: {}", name);
-
         Role role = roleRepository.findByRoleName(name).orElseThrow(() -> new NotFoundException("Role Not Found"));
 
         return modelMapper.map(role, RoleDTO.class);

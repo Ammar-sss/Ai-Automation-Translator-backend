@@ -18,6 +18,8 @@ public interface TermRepository extends JpaRepository<Term, Long> {
 
     Page<Term> findAllByUserId(Long userId, Pageable pageable);
 
+    long countByUserId(Long userId);
+
     @EntityGraph(attributePaths = {"termDefinitions", "termExamples", "exampleDefinitions"})
     Optional<Term> findByIdAndUserId(Long id, Long userId);
 
