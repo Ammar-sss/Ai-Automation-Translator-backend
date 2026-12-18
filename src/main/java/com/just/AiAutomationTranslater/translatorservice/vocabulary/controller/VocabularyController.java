@@ -4,10 +4,10 @@ import com.just.AiAutomationTranslater.translatorservice.res.Response;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.dto.SaveTermRequest;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.dto.TermDTO;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.service.VocabularyService;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
@@ -35,8 +35,8 @@ public class VocabularyController {
     @GetMapping
     public ResponseEntity<Response<Page<TermDTO>>> getAllTerms(
             @PageableDefault(size = 20, sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
-        Page<TermDTO> termDTO = vocabularyService.getAllTerms(pageable);
-        return ResponseEntity.ok(Response.ok(termDTO, "All Term retrieved successfully"));
+        Page<TermDTO> termPage = vocabularyService.getAllTerms(pageable);
+        return ResponseEntity.ok(Response.ok(termPage, "All Term retrieved successfully"));
     }
 
     @DeleteMapping("/{id}")
@@ -45,4 +45,3 @@ public class VocabularyController {
         return ResponseEntity.ok(Response.message(200, "Term deleted successfully by id"));
     }
 }
-

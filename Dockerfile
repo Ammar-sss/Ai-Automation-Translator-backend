@@ -11,8 +11,9 @@ FROM eclipse-temurin:25-jre
 ARG IMAGE_APT_CACHEBUST
 RUN printf 'Refreshing runtime OS packages: %s\n' "$IMAGE_APT_CACHEBUST" \
  && apt-get update \
- && apt-get install -y --no-install-recommends --only-upgrade libc-bin libc6 \
+ && apt-get install -y --no-install-recommends --only-upgrade libc-bin libc6 passwd \
  && apt-get install -y --no-install-recommends curl \
+ && rm -f /usr/bin/pebble \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 RUN useradd -r appuser

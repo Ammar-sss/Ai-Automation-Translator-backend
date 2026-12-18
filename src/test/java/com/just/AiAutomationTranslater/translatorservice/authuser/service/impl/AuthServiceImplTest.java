@@ -180,7 +180,7 @@ class AuthServiceImplTest {
         @DisplayName("login_whenValidCredentials_returnsLoginResponseWithTokens")
         void login_whenValidCredentials_returnsLoginResponseWithTokens() {
             // Arrange
-            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
+            given(userRepository.findByEmailIgnoreCase(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
             given(passwordEncoder.matches(testPassword, testUser.getPassword())).willReturn(true);
             given(userRepository.recordSuccessfulLogin(eq(1L), any(Instant.class))).willReturn(1);
             LoginResponse expected = new LoginResponse();
@@ -203,14 +203,14 @@ class AuthServiceImplTest {
         @DisplayName("login_whenEmailNotFound_throwsUnauthorizedAccessException")
         void login_whenEmailNotFound_throwsUnauthorizedAccessException() {
             // Arrange
-            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.empty());
+            given(userRepository.findByEmailIgnoreCase(testEmail.toLowerCase())).willReturn(Optional.empty());
 
             // Act & Assert
             assertThatThrownBy(() -> authService.login(validLoginRequest))
                     .isInstanceOf(UnauthorizedAccessException.class)
                     .hasMessage("Invalid email or password");
 
-            verify(userRepository).findByEmail(testEmail.toLowerCase());
+            verify(userRepository).findByEmailIgnoreCase(testEmail.toLowerCase());
             verify(passwordEncoder).matches(eq(testPassword), isNull());
             verifyNoMoreInteractions(userRepository, passwordEncoder, refreshTokenService,
                     refreshTokenRepository, modelMapper);
@@ -232,7 +232,7 @@ class AuthServiceImplTest {
                     .lastLoginAttempt(null)
                     .roles(new HashSet<>(Set.of(userRole)))
                     .build();
-            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(disabledUser));
+            given(userRepository.findByEmailIgnoreCase(testEmail.toLowerCase())).willReturn(Optional.of(disabledUser));
             given(passwordEncoder.matches(testPassword, disabledUser.getPassword())).willReturn(true);
 
             // Act & Assert
@@ -240,7 +240,7 @@ class AuthServiceImplTest {
                     .isInstanceOf(UnauthorizedAccessException.class)
                     .hasMessage("Your account is disabled");
 
-            verify(userRepository).findByEmail(testEmail.toLowerCase());
+            verify(userRepository).findByEmailIgnoreCase(testEmail.toLowerCase());
             verify(passwordEncoder).matches(testPassword, disabledUser.getPassword());
             verifyNoMoreInteractions(userRepository, passwordEncoder, refreshTokenService,
                     refreshTokenRepository, modelMapper);
@@ -262,14 +262,14 @@ class AuthServiceImplTest {
                     .lastLoginAttempt(null)
                     .roles(new HashSet<>(Set.of(userRole)))
                     .build();
-            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(lockedUser));
+            given(userRepository.findByEmailIgnoreCase(testEmail.toLowerCase())).willReturn(Optional.of(lockedUser));
 
             // Act & Assert
             assertThatThrownBy(() -> authService.login(validLoginRequest))
                     .isInstanceOf(UnauthorizedAccessException.class)
                     .hasMessage("Invalid email or password");
 
-            verify(userRepository).findByEmail(testEmail.toLowerCase());
+            verify(userRepository).findByEmailIgnoreCase(testEmail.toLowerCase());
             verify(passwordEncoder).matches(testPassword, lockedUser.getPassword());
             verifyNoMoreInteractions(userRepository, passwordEncoder, refreshTokenService,
                     refreshTokenRepository, modelMapper);
@@ -291,7 +291,7 @@ class AuthServiceImplTest {
                     .lastLoginAttempt(null)
                     .roles(new HashSet<>(Set.of(userRole)))
                     .build();
-            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(lockedUser));
+            given(userRepository.findByEmailIgnoreCase(testEmail.toLowerCase())).willReturn(Optional.of(lockedUser));
             given(passwordEncoder.matches(testPassword, lockedUser.getPassword())).willReturn(true);
             given(userRepository.recordSuccessfulLogin(eq(1L), any(Instant.class))).willReturn(1);
             given(refreshTokenService.createSession(lockedUser)).willReturn(new LoginResponse());
@@ -310,7 +310,7 @@ class AuthServiceImplTest {
         @Test
         @DisplayName("login_whenInvalidPassword_incrementsFailedAttemptsAndTriesToLock")
         void login_whenInvalidPassword_incrementsFailedAttemptsAndTriesToLock() {
-            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
+            given(userRepository.findByEmailIgnoreCase(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
             given(passwordEncoder.matches(testPassword, testUser.getPassword())).willReturn(false);
 
             assertThatThrownBy(() -> authService.login(validLoginRequest))
@@ -323,14 +323,14 @@ class AuthServiceImplTest {
         }
 
         @Test
-        @DisplayName("login_whenEmailHasWhitespace_normalizesEmail")
-        void login_whenEmailHasWhitespace_normalizesEmail() {
+        @DisplayName("login_whenEmailHasWhitespaceAndMixedCase_normalizesEmail")
+        void login_whenEmailHasWhitespaceAndMixedCase_normalizesEmail() {
             // Arrange
             LoginRequest requestWithWhitespace = new LoginRequest();
-            requestWithWhitespace.setEmail("  " + testEmail + "  ");
+            requestWithWhitespace.setEmail("  " + testEmail.toUpperCase() + "  ");
             requestWithWhitespace.setPassword(testPassword);
 
-            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
+            given(userRepository.findByEmailIgnoreCase(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
             given(passwordEncoder.matches(testPassword, testUser.getPassword())).willReturn(true);
             given(userRepository.recordSuccessfulLogin(eq(1L), any(Instant.class))).willReturn(1);
             given(refreshTokenService.createSession(testUser)).willReturn(new LoginResponse());
@@ -339,7 +339,7 @@ class AuthServiceImplTest {
             authService.login(requestWithWhitespace);
 
             // Assert
-            verify(userRepository).findByEmail(testEmail.toLowerCase());
+            verify(userRepository).findByEmailIgnoreCase(testEmail.toLowerCase());
         }
 
         @Test
@@ -351,7 +351,7 @@ class AuthServiceImplTest {
                     .enabled(false)
                     .emailVerified(true)
                     .build();
-            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
+            given(userRepository.findByEmailIgnoreCase(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
             given(passwordEncoder.matches(testPassword, testUser.getPassword())).willReturn(true);
             given(userRepository.recordSuccessfulLogin(eq(1L), any(Instant.class))).willReturn(0);
             given(userRepository.findById(1L)).willReturn(Optional.of(disabledUser));
@@ -926,7 +926,7 @@ class AuthServiceImplTest {
         @DisplayName("login_whenEmailNotVerified_throwsUnauthorizedAccessException")
         void login_whenEmailNotVerified_throwsUnauthorizedAccessException() {
             testUser.setEmailVerified(false);
-            given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
+            given(userRepository.findByEmailIgnoreCase(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
             given(passwordEncoder.matches(testPassword, testUser.getPassword())).willReturn(true);
 
             assertThatThrownBy(() -> authService.login(validLoginRequest))
