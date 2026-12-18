@@ -1,14 +1,166 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<html xmlns:th="http://www.thymeleaf.org" lang="en" xml:lang="en">
 <head>
   <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <meta http-equiv="X-UA-Compatible" content="IE=edge"/>
+  <meta name="x-apple-disable-message-reformatting"/>
+  <meta name="format-detection" content="telephone=no, address=no, email=no, date=no, url=no"/>
+  <meta name="color-scheme" content="light dark"/>
+  <meta name="supported-color-schemes" content="light dark"/>
   <title>Verify your email</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      supported-color-schemes: light dark;
+    }
+
+    body,
+    table,
+    td,
+    a {
+      -webkit-text-size-adjust: 100%;
+      -ms-text-size-adjust: 100%;
+    }
+
+    table,
+    td {
+      mso-table-lspace: 0pt;
+      mso-table-rspace: 0pt;
+    }
+
+    body {
+      margin: 0 !important;
+      padding: 0 !important;
+      width: 100% !important;
+      background-color: #F4F5F7;
+    }
+
+    @media only screen and (max-width: 600px) {
+      .email-outer-pad {
+        padding: 24px 12px !important;
+      }
+
+      .email-card-pad {
+        padding: 28px 20px !important;
+      }
+
+      .email-heading {
+        font-size: 22px !important;
+        line-height: 28px !important;
+      }
+
+      .email-code-cell {
+        padding: 16px 12px !important;
+      }
+
+      .email-code-text {
+        font-size: 28px !important;
+        line-height: 36px !important;
+        letter-spacing: 6px !important;
+        padding-left: 6px !important;
+      }
+    }
+
+    @media (prefers-color-scheme: dark) {
+      body,
+      .email-bg {
+        background-color: #0F172A !important;
+      }
+
+      .email-card {
+        background-color: #1E293B !important;
+        border-color: #334155 !important;
+      }
+
+      .email-heading,
+      .email-strong,
+      .email-code-text {
+        color: #F8FAFC !important;
+      }
+
+      .email-body-text {
+        color: #CBD5E1 !important;
+      }
+
+      .email-muted-text {
+        color: #94A3B8 !important;
+      }
+
+      .email-code-box {
+        background-color: #0F172A !important;
+        border-color: #334155 !important;
+      }
+
+      .email-divider {
+        border-top-color: #334155 !important;
+      }
+    }
+  </style>
 </head>
-<body style="font-family: Arial, sans-serif; color: #222; line-height: 1.5;">
-<h2>Welcome, <span th:text="${username}">User</span>!</h2>
-<p>Your verification code is:</p>
-<h1 style="letter-spacing: 6px;" th:text="${code}">123456</h1>
-<p>It expires in <strong th:text="${expirationMinutes}">2</strong> minutes.</p>
-<p>If you didn't create an account, you can safely ignore this email.</p>
+<body class="email-bg" style="margin: 0; padding: 0; width: 100%; background-color: #F4F5F7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #111827; -webkit-font-smoothing: antialiased;">
+<!-- Inbox preheader -->
+<div style="display: none; font-size: 1px; color: #F4F5F7; line-height: 1px; max-height: 0; max-width: 0; opacity: 0; overflow: hidden; mso-hide: all;">
+  Your verification code expires in <span th:text="${expirationMinutes}">2</span> minutes.&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;
+</div>
+
+<div role="article" aria-roledescription="email" aria-label="Verify your email" lang="en">
+  <table role="presentation" class="email-bg" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #F4F5F7;">
+    <tr>
+      <td align="center" class="email-outer-pad" style="padding: 40px 16px;">
+        <!--[if mso]>
+        <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="520" align="center">
+          <tr>
+            <td>
+        <![endif]-->
+        <table role="presentation" class="email-card" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 520px; background-color: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 12px; border-collapse: separate;">
+          <tr>
+            <td class="email-card-pad" style="padding: 40px 36px;">
+              <!-- Primary heading -->
+              <h1 class="email-heading" style="margin: 0 0 12px 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 24px; line-height: 32px; font-weight: 700; letter-spacing: -0.02em; color: #111827;">
+                Welcome, <span th:text="${username}">User</span>!
+              </h1>
+
+              <!-- Lead instruction -->
+              <p class="email-body-text" style="margin: 0 0 24px 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 16px; line-height: 24px; color: #374151;">
+                Your verification code is:
+              </p>
+
+              <!-- Verification code surface -->
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="margin: 0 0 20px 0;">
+                <tr>
+                  <td align="center" class="email-code-box email-code-cell" style="background-color: #F3F4F6; border: 1px solid #E5E7EB; border-radius: 8px; padding: 20px 16px;">
+                    <p class="email-code-text" style="margin: 0; text-align: center; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace; font-size: 32px; line-height: 40px; font-weight: 700; letter-spacing: 8px; padding-left: 8px; font-variant-numeric: tabular-nums; color: #111827; user-select: all; -webkit-user-select: all; -moz-user-select: all; word-break: keep-all;" th:text="${code}">123456</p>
+                  </td>
+                </tr>
+              </table>
+
+              <!-- Expiration notice -->
+              <p class="email-body-text" style="margin: 0 0 28px 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; line-height: 22px; color: #374151;">
+                It expires in <strong class="email-strong" style="font-weight: 600; color: #111827;" th:text="${expirationMinutes}">2</strong> minutes.
+              </p>
+
+              <!-- Divider + disclaimer -->
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%">
+                <tr>
+                  <td class="email-divider" style="border-top: 1px solid #E5E7EB; padding-top: 20px;">
+                    <p class="email-muted-text" style="margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 13px; line-height: 20px; color: #4B5563;">
+                      If you didn't create an account, you can safely ignore this email.
+                    </p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+        <!--[if mso]>
+        </td>
+        </tr>
+        </table>
+        <![endif]-->
+      </td>
+    </tr>
+  </table>
+</div>
 </body>
 </html>
