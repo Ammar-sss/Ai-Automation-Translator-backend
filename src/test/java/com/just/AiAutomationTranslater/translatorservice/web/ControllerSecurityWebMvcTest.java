@@ -61,6 +61,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -390,6 +391,27 @@ class ControllerSecurityWebMvcTest {
 
         assertThat(result.getResponse().getStatus()).isEqualTo(200);
         assertThat(readJson(result).path("data").path("email").asText()).isEqualTo("user@example.com");
+    }
+
+    @Test
+    @DisplayName("Authenticated users can delete their own account")
+    @WithMockUser(username = "user@example.com", roles = "USER")
+    void deleteMyAccountReturnsSuccessEnvelope() throws Exception {
+        MvcResult result = mockMvc.perform(delete("/api/v1/users/me"))
+                .andReturn();
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        assertThat(readJson(result).path("statusCode").asInt()).isEqualTo(200);
+        verify(userService).deleteMyAccount();
+    }
+
+    @Test
+    @DisplayName("Deleting the current account requires authentication")
+    void deleteMyAccountRequiresAuthentication() throws Exception {
+        MvcResult result = mockMvc.perform(delete("/api/v1/users/me"))
+                .andReturn();
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(401);
     }
 
     private JsonNode readJson(MvcResult result) throws Exception {
