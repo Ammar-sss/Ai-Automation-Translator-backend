@@ -66,7 +66,7 @@ public class AuthServiceImpl implements AuthService {
 
         User user = normalizedEmail == null
                 ? null
-                : userRepository.findByEmail(normalizedEmail).orElse(null);
+                : userRepository.findByEmailIgnoreCase(normalizedEmail).orElse(null);
 
         if (user == null) {
             passwordEncoder.matches(rawPassword, dummyPasswordHash); // equalize timing
