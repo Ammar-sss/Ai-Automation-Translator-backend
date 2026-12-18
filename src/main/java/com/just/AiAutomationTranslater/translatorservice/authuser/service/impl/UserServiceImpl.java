@@ -1,6 +1,6 @@
 package com.just.AiAutomationTranslater.translatorservice.authuser.service.impl;
 
-import com.just.AiAutomationTranslater.translatorservice.authuser.dto.UpdateUserProfile;
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.UpdateUserProfileRequest;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.UserDTO;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
@@ -89,13 +89,13 @@ public class UserServiceImpl implements UserService {
 
     @Override
     @Transactional
-    public UserDTO updateProfile(UpdateUserProfile updateUserProfile) {
+    public UserDTO updateProfile(UpdateUserProfileRequest updateUserProfileRequest) {
         Long userId = getCurrentUser().getId();
 
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new NotFoundException("User not found"));
 
-        user.setUsername(updateUserProfile.getUsername().trim());
+        user.setUsername(updateUserProfileRequest.getUsername().trim());
 
         return modelMapper.map(user, UserDTO.class);
     }
@@ -106,7 +106,7 @@ public class UserServiceImpl implements UserService {
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException("User not found"));
 
-        deleteAccount(user);
+        deleteOtherAccount(user);
     }
 
     @Override
@@ -115,7 +115,7 @@ public class UserServiceImpl implements UserService {
         User user = userRepository.findByEmail(normalize(email))
                 .orElseThrow(() -> new NotFoundException("User not found"));
 
-        deleteAccount(user);
+        deleteOtherAccount(user);
     }
 
     @Override
@@ -147,6 +147,12 @@ public class UserServiceImpl implements UserService {
         deactivateAccount(user);
     }
 
+    @Override
+    @Transactional
+    public void deleteMyAccount() {
+        deleteAccount(getCurrentUser());
+    }
+
     private void deactivateAccount(User user) {
         if (Objects.equals(getCurrentUser().getId(), user.getId())) {
             throw new ConflictException("Administrators cannot deactivate their own account");
@@ -159,11 +165,15 @@ public class UserServiceImpl implements UserService {
         refreshTokenRepository.revokeAllByUserEmail(user.getEmail(), Instant.now());
     }
 
-    private void deleteAccount(User user) {
+    private void deleteOtherAccount(User user) {
         if (Objects.equals(getCurrentUser().getId(), user.getId())) {
             throw new ConflictException("Administrators cannot delete their own account");
         }
 
+        deleteAccount(user);
+    }
+
+    private void deleteAccount(User user) {
         preventDeletingLastEnabledAdmin(user);
         refreshTokenRepository.deleteByUserEmail(user.getEmail());
         userRepository.deleteUserById(user.getId());

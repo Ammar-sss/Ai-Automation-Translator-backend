@@ -107,6 +107,31 @@ class UserServiceImplTest {
     }
 
     @Test
+    void deleteMyAccountDeletesCurrentUserAndRefreshTokens() {
+        userService.deleteMyAccount();
+
+        verify(refreshTokenRepository).deleteByUserEmail("current@example.com");
+        verify(userRepository).deleteUserById(10L);
+        verify(roleRepository, never()).findAdminRolesForUpdate();
+    }
+
+    @Test
+    void deleteMyAccount_rejectsDeletingLastEnabledAdmin() {
+        Role adminRole = Role.builder().id(1L).roleName("ADMIN").build();
+        currentUser.setEnabled(true);
+        currentUser.setRoles(Set.of(adminRole));
+        given(roleRepository.findAdminRolesForUpdate()).willReturn(List.of(adminRole));
+        given(userRepository.countEnabledUsersWithAnyRole(List.of(1L))).willReturn(1L);
+
+        assertThatThrownBy(() -> userService.deleteMyAccount())
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("Cannot delete the last enabled administrator");
+
+        verify(refreshTokenRepository, never()).deleteByUserEmail(any());
+        verify(userRepository, never()).deleteUserById(10L);
+    }
+
+    @Test
     void deleteUserById_rejectsDeletingLastEnabledAdmin() {
         Role adminRole = Role.builder().id(1L).roleName("ADMIN").build();
         User lastAdmin = User.builder()
