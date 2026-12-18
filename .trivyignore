@@ -1,6 +1,1 @@
-# pebble ships in the base image and is not used by our app (ENTRYPOINT is java).
-# Temporary exception; re-check for a fixed base-image build by 2027-01-11.
-CVE-2026-111943 exp:2027-01-11
-CVE-2026-78667 exp:2027-01-11
-CVE-2026-78669 exp:2027-01-11
-CVE-2026-97031 exp:2027-01-11
+# No vulnerability exceptions; the runtime image removes the unused base-image Pebble binary.
