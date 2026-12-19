@@ -3,6 +3,7 @@ package com.just.AiAutomationTranslater.translatorservice.tts.ai;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.TtsException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -27,7 +28,10 @@ class ElevenLabsClientTest {
 
     @BeforeEach
     void setUp() {
-        elevenLabsClient = new ElevenLabsClient("test-api-key", BASE_URL, "test-model");
+        ResourceBundleMessageSource messageSource = new ResourceBundleMessageSource();
+        messageSource.setBasename("languages.messages");
+        messageSource.setDefaultEncoding("UTF-8");
+        elevenLabsClient = new ElevenLabsClient("test-api-key", BASE_URL, "test-model", messageSource);
 
         RestClient.Builder builder = RestClient.builder()
                 .baseUrl(BASE_URL)

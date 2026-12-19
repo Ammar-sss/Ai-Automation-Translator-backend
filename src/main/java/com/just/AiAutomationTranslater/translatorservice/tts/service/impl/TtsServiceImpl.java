@@ -9,6 +9,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Service;
 
 import java.util.Set;
@@ -21,6 +23,7 @@ public class TtsServiceImpl implements TtsService {
 
     private final TtsAiClient ttsAiClient;
     private final AiQuotaService aiQuotaService;
+    private final MessageSource messageSource;
 
     @Value("${elevenlabs.voice-id:JBFqnCBsd6RMkjVDRZzb}")
     private String defaultVoiceId;
@@ -39,7 +42,7 @@ public class TtsServiceImpl implements TtsService {
                 : defaultVoiceId;
 
         if (!voiceId.equals(defaultVoiceId) && !allowedVoiceIds.contains(voiceId)) {
-            throw new BadRequestException("Voice not allowed");
+            throw new BadRequestException(message("tts.voice.not.allowed"));
         }
 
         log.info("Generating TTS for language [{}] using voice [{}]", request.getLanguage(), voiceId);
@@ -50,5 +53,9 @@ public class TtsServiceImpl implements TtsService {
             aiQuotaService.refundTtsDailyQuota();
             throw e;
         }
+    }
+
+    private String message(String code) {
+        return messageSource.getMessage(code, null, LocaleContextHolder.getLocale());
     }
 }

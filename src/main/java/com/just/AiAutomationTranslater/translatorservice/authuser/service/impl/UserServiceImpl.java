@@ -18,6 +18,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -39,6 +41,7 @@ public class UserServiceImpl implements UserService {
     private final ModelMapper modelMapper;
     private final RefreshTokenRepository refreshTokenRepository;
     private final RoleRepository roleRepository;
+    private final MessageSource messageSource;
 
     @Override
     public User getCurrentUser() {
@@ -46,7 +49,7 @@ public class UserServiceImpl implements UserService {
 
         if (auth == null || !auth.isAuthenticated()
                 || !(auth.getPrincipal() instanceof AuthUser authUser)) {
-            throw new UnauthorizedAccessException("Authentication required");
+            throw new UnauthorizedAccessException(message("user.authentication.required"));
         }
 
         return authUser.getUser();
@@ -74,7 +77,7 @@ public class UserServiceImpl implements UserService {
     public UserDTO getUserById(long id) {
 
         User user = userRepository.findById(id)
-                .orElseThrow(() -> new NotFoundException("User not found"));
+                .orElseThrow(() -> new NotFoundException(message("user.not.found")));
 
         return modelMapper.map(user, UserDTO.class);
     }
@@ -82,7 +85,7 @@ public class UserServiceImpl implements UserService {
     @Override
     public UserDTO getUserByEmail(String email) {
         User user = userRepository.findByEmail(normalize(email))
-                .orElseThrow(() -> new NotFoundException("User not found"));
+                .orElseThrow(() -> new NotFoundException(message("user.not.found")));
 
         return modelMapper.map(user, UserDTO.class);
     }
@@ -93,7 +96,7 @@ public class UserServiceImpl implements UserService {
         Long userId = getCurrentUser().getId();
 
         User user = userRepository.findById(userId)
-                .orElseThrow(() -> new NotFoundException("User not found"));
+                .orElseThrow(() -> new NotFoundException(message("user.not.found")));
 
         user.setUsername(updateUserProfileRequest.getUsername().trim());
 
@@ -104,7 +107,7 @@ public class UserServiceImpl implements UserService {
     @Transactional
     public void deleteUserByID(long id) {
         User user = userRepository.findById(id)
-                .orElseThrow(() -> new NotFoundException("User not found"));
+                .orElseThrow(() -> new NotFoundException(message("user.not.found")));
 
         deleteOtherAccount(user);
     }
@@ -113,7 +116,7 @@ public class UserServiceImpl implements UserService {
     @Transactional
     public void deleteUserByEmail(String email) {
         User user = userRepository.findByEmail(normalize(email))
-                .orElseThrow(() -> new NotFoundException("User not found"));
+                .orElseThrow(() -> new NotFoundException(message("user.not.found")));
 
         deleteOtherAccount(user);
     }
@@ -122,7 +125,7 @@ public class UserServiceImpl implements UserService {
     @Transactional
     public void deActivateUserByID(long id) {
         User user = userRepository.findById(id)
-                .orElseThrow(() -> new NotFoundException("User not found"));
+                .orElseThrow(() -> new NotFoundException(message("user.not.found")));
 
         deactivateAccount(user);
     }
@@ -131,10 +134,10 @@ public class UserServiceImpl implements UserService {
     @Transactional
     public void activateUserByID(long id) {
         userRepository.findById(id)
-                .orElseThrow(() -> new NotFoundException("User not found"));
+                .orElseThrow(() -> new NotFoundException(message("user.not.found")));
 
         if (userRepository.enableIfDisabled(id) == 0) {
-            throw new ConflictException("User already activate");
+            throw new ConflictException(message("user.already.active"));
         }
     }
 
@@ -142,7 +145,7 @@ public class UserServiceImpl implements UserService {
     @Transactional
     public void deActivateUserByEmail(String email) {
         User user = userRepository.findByEmail(normalize(email))
-                .orElseThrow(() -> new NotFoundException("User not found"));
+                .orElseThrow(() -> new NotFoundException(message("user.not.found")));
 
         deactivateAccount(user);
     }
@@ -155,19 +158,19 @@ public class UserServiceImpl implements UserService {
 
     private void deactivateAccount(User user) {
         if (Objects.equals(getCurrentUser().getId(), user.getId())) {
-            throw new ConflictException("Administrators cannot deactivate their own account");
+            throw new ConflictException(message("user.admin.cannot.deactivate.self"));
         }
 
         preventDeactivatingLastEnabledAdmin(user);
         if (userRepository.disableIfEnabled(user.getId()) == 0) {
-            throw new ConflictException("User already deActivate");
+            throw new ConflictException(message("user.already.deactivated"));
         }
         refreshTokenRepository.revokeAllByUserEmail(user.getEmail(), Instant.now());
     }
 
     private void deleteOtherAccount(User user) {
         if (Objects.equals(getCurrentUser().getId(), user.getId())) {
-            throw new ConflictException("Administrators cannot delete their own account");
+            throw new ConflictException(message("user.admin.cannot.delete.self"));
         }
 
         deleteAccount(user);
@@ -180,7 +183,7 @@ public class UserServiceImpl implements UserService {
     }
 
     private void preventDeletingLastEnabledAdmin(User user) {
-        if (!user.isEnabled() || !hasAdminRole(user)) {
+        if (!isEnabledAdmin(user)) {
             return;
         }
 
@@ -191,12 +194,12 @@ public class UserServiceImpl implements UserService {
 
         List<Long> adminRoleIds = adminRoles.stream().map(Role::getId).toList();
         if (userRepository.countEnabledUsersWithAnyRole(adminRoleIds) <= 1) {
-            throw new ConflictException("Cannot delete the last enabled administrator");
+            throw new ConflictException(message("user.admin.last.delete"));
         }
     }
 
     private void preventDeactivatingLastEnabledAdmin(User user) {
-        if (!user.isEnabled() || !hasAdminRole(user)) {
+        if (!isEnabledAdmin(user)) {
             return;
         }
 
@@ -207,19 +210,27 @@ public class UserServiceImpl implements UserService {
 
         List<Long> adminRoleIds = adminRoles.stream().map(Role::getId).toList();
         if (userRepository.countEnabledUsersWithAnyRole(adminRoleIds) <= 1) {
-            throw new ConflictException("Cannot deactivate the last enabled administrator");
+            throw new ConflictException(message("user.admin.last.deactivate"));
         }
     }
 
-    private static boolean hasAdminRole(User user) {
+    private static boolean isEnabledAdmin(User user) {
+        return user.isEnabled() && !doesNotHaveAdminRole(user);
+    }
+
+    private static boolean doesNotHaveAdminRole(User user) {
         return user.getRoles().stream()
                 .map(Role::getRoleName)
-                .anyMatch(roleName -> "ADMIN".equalsIgnoreCase(roleName)
+                .noneMatch(roleName -> "ADMIN".equalsIgnoreCase(roleName)
                         || "ROLE_ADMIN".equalsIgnoreCase(roleName));
     }
 
     private static String normalize(String email) {
         return email == null ? null : email.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private String message(String code) {
+        return messageSource.getMessage(code, null, LocaleContextHolder.getLocale());
     }
 
 }

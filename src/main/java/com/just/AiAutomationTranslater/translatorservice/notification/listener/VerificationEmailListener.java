@@ -28,7 +28,7 @@ public class VerificationEmailListener {
     public void onVerificationEmailRequested(VerificationEmailEvent event) {
         for (int attempt = 1; true; attempt++) {
             try {
-                emailService.sendVerificationEmail(event.email(), event.username(), event.code());
+                emailService.sendVerificationEmail(event.email(), event.username(), event.code(), event.locale());
                 meterRegistry.counter("auth.verification_email", "result", "sent").increment();
                 log.info("Verification email sent to {} (attempt {})", mask(event.email()), attempt);
                 return;

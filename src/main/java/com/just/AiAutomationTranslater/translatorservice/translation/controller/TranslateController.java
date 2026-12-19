@@ -6,6 +6,8 @@ import com.just.AiAutomationTranslater.translatorservice.translation.dto.Transla
 import com.just.AiAutomationTranslater.translatorservice.translation.service.TranslationService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -18,10 +20,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class TranslateController {
 
     private final TranslationService translationService;
+    private final MessageSource messageSource;
 
     @PostMapping
     ResponseEntity<Response<AiResponse>> translate(@Valid @RequestBody TranslateRequest request) {
         AiResponse result = translationService.translate(request);
-        return ResponseEntity.ok(Response.ok(result, "Translation successful"));
+        return ResponseEntity.ok(Response.ok(result,
+                messageSource.getMessage("translation.success", null, LocaleContextHolder.getLocale())));
     }
 }

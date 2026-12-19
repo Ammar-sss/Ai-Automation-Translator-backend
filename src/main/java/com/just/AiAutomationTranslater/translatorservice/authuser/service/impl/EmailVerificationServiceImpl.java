@@ -14,6 +14,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,6 +39,7 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
     private final VerificationTokenRepository verificationTokenRepository;
     private final ApplicationEventPublisher eventPublisher;
     private final VerificationCodeHasher verificationCodeHasher;
+    private final MessageSource messageSource;
 
     @Value("${app.verification.code-expiration-minutes:3}")
     private long codeExpirationMinutes;
@@ -52,21 +55,21 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
     public void verifyEmail(VerifyEmailRequest request) {
         String normalizedEmail = normalize(request.getEmail());
         User user = userRepository.findByEmail(normalizedEmail)
-                .orElseThrow(() -> new UnauthorizedAccessException("Invalid or expired verification code"));
+                .orElseThrow(() -> new UnauthorizedAccessException(message()));
 
         if (user.isEmailVerified()) {
-            throw new UnauthorizedAccessException("Invalid or expired verification code");
+            throw new UnauthorizedAccessException(message());
         }
 
         VerificationToken token = verificationTokenRepository.findTopByUserIdOrderByCreatedAtDesc(user.getId())
-                .orElseThrow(() -> new UnauthorizedAccessException("Invalid or expired verification code"));
+                .orElseThrow(() -> new UnauthorizedAccessException(message()));
 
         if (token.isUsed() || token.isExpired()) {
-            throw new UnauthorizedAccessException("Invalid or expired verification code");
+            throw new UnauthorizedAccessException(message());
         }
 
         if (verificationTokenRepository.incrementAttempts(token.getId(), maxVerificationAttempts) == 0) {
-            throw new UnauthorizedAccessException("Invalid or expired verification code");
+            throw new UnauthorizedAccessException(message());
         }
 
         String candidateHash = verificationCodeHasher.hash(user.getId(), request.getCode());
@@ -75,11 +78,11 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
                 token.getTokenHash().getBytes(StandardCharsets.UTF_8));
 
         if (!matches) {
-            throw new UnauthorizedAccessException("Invalid or expired verification code");
+            throw new UnauthorizedAccessException(message());
         }
 
         if (verificationTokenRepository.markUsed(token.getId(), Instant.now()) == 0) {
-            throw new UnauthorizedAccessException("Invalid or expired verification code");
+            throw new UnauthorizedAccessException(message());
         }
 
         user.setEmailVerified(true);
@@ -132,10 +135,15 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
                 .expiresAt(Instant.now().plus(Duration.ofMinutes(codeExpirationMinutes)))
                 .build();
         verificationTokenRepository.save(token);
-        eventPublisher.publishEvent(new VerificationEmailEvent(user.getEmail(), user.getUsername(), code));
+        eventPublisher.publishEvent(new VerificationEmailEvent(
+                user.getEmail(), user.getUsername(), code, LocaleContextHolder.getLocale()));
     }
 
     private static String normalize(String email) {
         return email == null ? null : email.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private String message() {
+        return messageSource.getMessage("verification.code.invalid", null, LocaleContextHolder.getLocale());
     }
 }

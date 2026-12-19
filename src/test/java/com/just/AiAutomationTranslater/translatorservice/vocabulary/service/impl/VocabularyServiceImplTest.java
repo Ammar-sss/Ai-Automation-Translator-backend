@@ -19,8 +19,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.modelmapper.ModelMapper;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.data.domain.*;
 
 import java.util.List;
@@ -51,8 +53,18 @@ class VocabularyServiceImplTest {
     @Mock
     private UserService userService;
 
+    @Spy
+    private ResourceBundleMessageSource messageSource = messageSource();
+
     @InjectMocks
     private VocabularyServiceImpl vocabularyService;
+
+    private static ResourceBundleMessageSource messageSource() {
+        ResourceBundleMessageSource messageSource = new ResourceBundleMessageSource();
+        messageSource.setBasename("languages.messages");
+        messageSource.setDefaultEncoding("UTF-8");
+        return messageSource;
+    }
 
     @Test
     void getTermById_returnsOnlyTermOwnedByCurrentUser() {

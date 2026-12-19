@@ -9,10 +9,13 @@ import com.just.AiAutomationTranslater.translatorservice.translation.dto.Transla
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.core.io.Resource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Set;
+import java.util.Locale;
 import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -27,8 +30,16 @@ class SpringAiTranslationClientTest {
 
     private final ChatClient chatClient = mock(ChatClient.class, RETURNS_DEEP_STUBS);
     private final AiQuotaService aiQuotaService = mock(AiQuotaService.class);
+    private final ResourceBundleMessageSource messageSource = messageSource();
     private final SpringAiTranslationClient translationClient =
-            new SpringAiTranslationClient(chatClient, aiQuotaService);
+            new SpringAiTranslationClient(chatClient, aiQuotaService, messageSource);
+
+    private static ResourceBundleMessageSource messageSource() {
+        ResourceBundleMessageSource messageSource = new ResourceBundleMessageSource();
+        messageSource.setBasename("languages.messages");
+        messageSource.setDefaultEncoding("UTF-8");
+        return messageSource;
+    }
 
     @BeforeEach
     void setUp() {
@@ -104,6 +115,24 @@ class SpringAiTranslationClientTest {
                 .hasMessage("Translation temporarily unavailable")
                 .hasNoCause();
         verify(aiQuotaService).refundTranslationDailyQuota();
+    }
+
+    @Test
+    void translate_localizesUnavailableMessageUsingRequestLocale() {
+        given(chatClient.prompt()
+                .user(org.mockito.ArgumentMatchers.<Consumer<ChatClient.PromptUserSpec>>any())
+                .call()
+                .entity(AiResponse.class))
+                .willThrow(new IllegalStateException("provider failure"));
+        LocaleContextHolder.setLocale(Locale.forLanguageTag("ar"));
+
+        try {
+            assertThatThrownBy(() -> translationClient.translate(request()))
+                    .isInstanceOf(TranslationAiException.class)
+                    .hasMessage("الترجمة غير متاحة مؤقتًا");
+        } finally {
+            LocaleContextHolder.resetLocaleContext();
+        }
     }
 
     private void givenAiResponse(AiResponse response) {

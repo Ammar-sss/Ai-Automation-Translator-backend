@@ -12,11 +12,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
+
+import java.util.Locale;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
@@ -38,11 +42,21 @@ class AuthControllerTest {
     @Mock
     private RefreshTokenService refreshTokenService;
 
+    @Spy
+    private ResourceBundleMessageSource messageSource = messageSource();
+
     @InjectMocks
     private AuthController authController;
 
     private MockMvc mockMvc;
     private LocalValidatorFactoryBean validator;
+
+    private static ResourceBundleMessageSource messageSource() {
+        ResourceBundleMessageSource messageSource = new ResourceBundleMessageSource();
+        messageSource.setBasename("languages.messages");
+        messageSource.setDefaultEncoding("UTF-8");
+        return messageSource;
+    }
 
     @BeforeEach
     void setUp() {
@@ -75,6 +89,21 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.data.token").value("access-token"));
 
         verify(authService).login(any(LoginRequest.class));
+    }
+
+    @Test
+    void login_whenArabicLocaleIsRequested_returnsArabicMessage() throws Exception {
+        LoginResponse loginResponse = new LoginResponse();
+        given(authService.login(any(LoginRequest.class))).willReturn(loginResponse);
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .locale(Locale.forLanguageTag("ar"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"test@example.com","password":"Password123!"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("تم تسجيل الدخول بنجاح"));
     }
 
     @Test

@@ -10,6 +10,8 @@ import com.just.AiAutomationTranslater.translatorservice.role.service.RoleServic
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.modelmapper.ModelMapper;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,6 +26,7 @@ public class RoleServiceImpl implements RoleService {
     private final RoleRepository roleRepository;
     private final UserRepository userRepository;
     private final ModelMapper modelMapper;
+    private final MessageSource messageSource;
 
     private static boolean isSystemRole(String name) {
         return "USER".equalsIgnoreCase(name)
@@ -39,7 +42,7 @@ public class RoleServiceImpl implements RoleService {
         log.info("Create role requested");
 
         if (isSystemRole(roleName) || roleRepository.existsByRoleName(roleName)) {
-            throw new ConflictException("Role already exists");
+            throw new ConflictException(message("role.already.exists"));
         }
 
         Role newRole = modelMapper.map(roleDTO, Role.class);
@@ -57,21 +60,21 @@ public class RoleServiceImpl implements RoleService {
         log.info("Update role requested");
 
         Role existingRole = roleRepository.findById(id)
-                .orElseThrow(() -> new NotFoundException("Role not found"));
+                .orElseThrow(() -> new NotFoundException(message("role.not.found")));
 
         if (isSystemRole(existingRole.getRoleName())
                 && !existingRole.getRoleName().equals(roleName)) {
-            throw new ConflictException("System roles cannot be renamed");
+            throw new ConflictException(message("role.system.cannot.rename"));
         }
 
         if (isSystemRole(roleName) && !isSystemRole(existingRole.getRoleName())) {
-            throw new ConflictException("System role names are reserved");
+            throw new ConflictException(message("role.system.name.reserved"));
         }
 
         roleRepository.findByRoleName(roleName)
                 .filter(role -> !role.getId().equals(id))
                 .ifPresent(_ -> {
-                    throw new ConflictException("Role name already exists");
+                    throw new ConflictException(message("role.name.already.exists"));
                 });
 
         existingRole.setRoleName(roleName);
@@ -85,14 +88,15 @@ public class RoleServiceImpl implements RoleService {
 
         log.info("delete by id: {}", id);
 
-        Role currentRole = roleRepository.findById(id).orElseThrow(() -> new NotFoundException("Role Not Found"));
+        Role currentRole = roleRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException(message("role.not.found")));
 
         if (isSystemRole(currentRole.getRoleName())) {
-            throw new ConflictException("System roles cannot be deleted");
+            throw new ConflictException(message("role.system.cannot.delete"));
         }
 
         if (userRepository.existsByRoles_Id(currentRole.getId())) {
-            throw new ConflictException("Role assigned to users cannot be deleted");
+            throw new ConflictException(message("role.assigned.cannot.delete"));
         }
 
         roleRepository.delete(currentRole);
@@ -103,14 +107,16 @@ public class RoleServiceImpl implements RoleService {
 
         log.info("get role by id: {}", id);
 
-        Role role = roleRepository.findById(id).orElseThrow(() -> new NotFoundException("Role Not Found"));
+        Role role = roleRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException(message("role.not.found")));
 
         return modelMapper.map(role, RoleDTO.class);
     }
 
     @Override
     public RoleDTO getRoleByName(String name) {
-        Role role = roleRepository.findByRoleName(name).orElseThrow(() -> new NotFoundException("Role Not Found"));
+        Role role = roleRepository.findByRoleName(name)
+                .orElseThrow(() -> new NotFoundException(message("role.not.found")));
 
         return modelMapper.map(role, RoleDTO.class);
     }
@@ -125,5 +131,9 @@ public class RoleServiceImpl implements RoleService {
         return roles.stream()
                 .map(role -> modelMapper.map(role, RoleDTO.class))
                 .toList();
+    }
+
+    private String message(String code) {
+        return messageSource.getMessage(code, null, LocaleContextHolder.getLocale());
     }
 }

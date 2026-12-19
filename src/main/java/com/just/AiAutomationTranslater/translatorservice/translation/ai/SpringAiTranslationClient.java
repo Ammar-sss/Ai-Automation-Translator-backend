@@ -10,6 +10,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Component;
 
@@ -20,6 +22,7 @@ public class SpringAiTranslationClient implements TranslationAiClient {
 
     private final ChatClient chatClient;
     private final AiQuotaService aiQuotaService;
+    private final MessageSource messageSource;
 
     @Value("classpath:/prompts/translate-term.st")
     private Resource promptTemplate;
@@ -44,7 +47,7 @@ public class SpringAiTranslationClient implements TranslationAiClient {
 
             if (response == null || response.getTermDefinitions() == null
                     || response.getTermDefinitions().isEmpty()) {
-                throw new TranslationAiException("AI returned an empty or invalid response");
+                throw new TranslationAiException(message("translation.ai.invalid.response"));
             }
 
         } catch (TranslationAiException e) {
@@ -54,13 +57,17 @@ public class SpringAiTranslationClient implements TranslationAiClient {
             aiQuotaService.refundTranslationDailyQuota();
             log.error("AI translation failed ({} -> {})",
                     r.getSourceLanguage(), r.getTargetLanguage(), e);
-            throw new TranslationAiException("Translation temporarily unavailable");
+            throw new TranslationAiException(message("translation.ai.unavailable"));
         }
 
         if (response.getTermDefinitions().stream()
                 .anyMatch(d -> d != null && UNRECOGNIZED.equalsIgnoreCase(d.trim()))) {
-            throw new UnrecognizedTermException("The term could not be recognized");
+            throw new UnrecognizedTermException(message("translation.term.unrecognized"));
         }
         return response;
+    }
+
+    private String message(String code) {
+        return messageSource.getMessage(code, null, LocaleContextHolder.getLocale());
     }
 }

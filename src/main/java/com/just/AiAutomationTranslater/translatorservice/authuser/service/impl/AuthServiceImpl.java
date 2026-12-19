@@ -4,19 +4,20 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.dto.LoginReque
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.LoginResponse;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.RegisterRequest;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
-import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.security.PasswordPolicy;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.AuthService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.EmailVerificationService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.RefreshTokenService;
-import com.just.AiAutomationTranslater.translatorservice.authuser.security.PasswordPolicy;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
 import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
 import com.just.AiAutomationTranslater.translatorservice.role.repository.RoleRepository;
 import jakarta.annotation.PostConstruct;
-import org.hibernate.exception.ConstraintViolationException;
 import lombok.RequiredArgsConstructor;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -38,13 +39,13 @@ public class AuthServiceImpl implements AuthService {
 
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
-    private final RefreshTokenRepository refreshTokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final EmailVerificationService emailVerificationService;
     private final RefreshTokenService refreshTokenService;
     private final TransactionTemplate transactionTemplate;
+    private final MessageSource messageSource;
 
-    private static final String INVALID_CREDENTIALS = "Invalid email or password";
+    private static final String INVALID_CREDENTIALS_KEY = "auth.invalid.credentials";
 
     private String dummyPasswordHash;
 
@@ -70,7 +71,7 @@ public class AuthServiceImpl implements AuthService {
 
         if (user == null) {
             passwordEncoder.matches(rawPassword, dummyPasswordHash); // equalize timing
-            throw new UnauthorizedAccessException(INVALID_CREDENTIALS);
+            throw new UnauthorizedAccessException(message(INVALID_CREDENTIALS_KEY));
         }
 
         // Expired lock: reset
@@ -85,36 +86,36 @@ public class AuthServiceImpl implements AuthService {
         boolean passwordOk = passwordEncoder.matches(rawPassword, user.getPassword());
 
         if (locked) {
-            throw new UnauthorizedAccessException(INVALID_CREDENTIALS);
+            throw new UnauthorizedAccessException(message(INVALID_CREDENTIALS_KEY));
         }
 
         if (!passwordOk) {
             userRepository.incrementFailedAttempts(user.getId(), now);
             userRepository.lockIfTooManyAttempts(user.getId(), MAX_FAILED_ATTEMPTS, now.plus(LOCK_DURATION));
-            throw new UnauthorizedAccessException(INVALID_CREDENTIALS);
+            throw new UnauthorizedAccessException(message(INVALID_CREDENTIALS_KEY));
         }
 
         // Password is correct: the caller owns this account, so specific messages are safe now.
         if (!user.isEnabled()) {
-            throw new UnauthorizedAccessException("Your account is disabled");
+            throw new UnauthorizedAccessException(message("auth.account.disabled"));
         }
         if (!user.isEmailVerified()) {
-            throw new UnauthorizedAccessException("Please verify your email address before logging in");
+            throw new UnauthorizedAccessException(message("auth.email.verification.required"));
         }
 
         return transactionTemplate.execute(_ -> {
             if (userRepository.recordSuccessfulLogin(user.getId(), now) == 0) {
                 User currentUser = userRepository.findById(user.getId()).orElse(null);
                 if (currentUser == null) {
-                    throw new UnauthorizedAccessException(INVALID_CREDENTIALS);
+                    throw new UnauthorizedAccessException(message(INVALID_CREDENTIALS_KEY));
                 }
                 if (!currentUser.isEnabled()) {
-                    throw new UnauthorizedAccessException("Your account is disabled");
+                    throw new UnauthorizedAccessException(message("auth.account.disabled"));
                 }
                 if (!currentUser.isEmailVerified()) {
-                    throw new UnauthorizedAccessException("Please verify your email address before logging in");
+                    throw new UnauthorizedAccessException(message("auth.email.verification.required"));
                 }
-                throw new UnauthorizedAccessException(INVALID_CREDENTIALS);
+                throw new UnauthorizedAccessException(message(INVALID_CREDENTIALS_KEY));
             }
 
             return refreshTokenService.createSession(user);
@@ -172,7 +173,7 @@ public class AuthServiceImpl implements AuthService {
         }
 
         Role role = roleRepository.findByRoleName("USER")
-                .orElseThrow(() -> new NotFoundException("Default role User not found"));
+                .orElseThrow(() -> new NotFoundException(message("auth.default.role.not.found")));
 
         User newUser = User.builder()
                 .username(registerRequest.getUsername())
@@ -186,5 +187,9 @@ public class AuthServiceImpl implements AuthService {
 
         User savedUser = userRepository.save(newUser);
         emailVerificationService.issueVerificationCode(savedUser);
+    }
+
+    private String message(String code) {
+        return messageSource.getMessage(code, null, LocaleContextHolder.getLocale());
     }
 }
