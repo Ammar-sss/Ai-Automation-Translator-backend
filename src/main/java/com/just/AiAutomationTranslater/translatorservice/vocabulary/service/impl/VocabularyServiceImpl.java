@@ -16,6 +16,8 @@ import com.just.AiAutomationTranslater.translatorservice.vocabulary.repository.T
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.service.VocabularyService;
 import lombok.RequiredArgsConstructor;
 import org.modelmapper.ModelMapper;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -31,6 +33,7 @@ public class VocabularyServiceImpl implements  VocabularyService {
     private final UserRepository userRepository;
     private final ModelMapper modelMapper;
     private final UserService userService;
+    private final MessageSource messageSource;
 
     @Override
     @Transactional(readOnly = true)
@@ -38,7 +41,7 @@ public class VocabularyServiceImpl implements  VocabularyService {
         User user = userService.getCurrentUser();
 
         Term term = termRepository.findByIdAndUserId(id, user.getId())
-                .orElseThrow(() -> new NotFoundException("Term not found"));
+                .orElseThrow(() -> new NotFoundException(message("vocabulary.term.not.found")));
 
         return modelMapper.map(term, TermDTO.class);
     }
@@ -50,7 +53,7 @@ public class VocabularyServiceImpl implements  VocabularyService {
         Sort sort = Sort.unsorted();
         for (Sort.Order order : pageable.getSort()) {
             if (!order.getProperty().equals("id") && !order.getProperty().equals("termWord")) {
-                throw new BadRequestException("Unsupported vocabulary sort property");
+                throw new BadRequestException(message("vocabulary.sort.property.unsupported"));
             }
             sort = sort.and(Sort.by(order.getDirection(), order.getProperty()));
         }
@@ -64,7 +67,7 @@ public class VocabularyServiceImpl implements  VocabularyService {
     public void deleteTermById(Long id) {
         User user = userService.getCurrentUser();
         if (termRepository.deleteOwned(id, user.getId()) == 0) {
-            throw new NotFoundException("Term not found");
+            throw new NotFoundException(message("vocabulary.term.not.found"));
         }
     }
 
@@ -73,15 +76,15 @@ public class VocabularyServiceImpl implements  VocabularyService {
     public TermDTO confirmTermSave(SaveTermRequest req) {
         User currentUser = userService.getCurrentUser();
         User user = userRepository.findByIdForUpdate(currentUser.getId())
-                .orElseThrow(() -> new NotFoundException("User not found"));
+                .orElseThrow(() -> new NotFoundException(message("user.not.found")));
 
         if (termRepository.existsByTermWordAndUserIdAndSourceLanguageAndTargetLanguage(
                 req.getTermWord(), user.getId(), req.getSourceLanguage(), req.getTargetLanguage())) {
-            throw new ConflictException("Term already exists for this language pair");
+            throw new ConflictException(message("vocabulary.term.already.exists"));
         }
         int maxTermsPerUser = 5_000;
         if (termRepository.countByUserId(user.getId()) >= maxTermsPerUser) {
-            throw new ConflictException("Vocabulary limit reached for this account");
+            throw new ConflictException(message("vocabulary.limit.reached"));
         }
 
         Term term = Term.builder()
@@ -114,5 +117,9 @@ public class VocabularyServiceImpl implements  VocabularyService {
         Term saved = termRepository.save(term);
 
         return modelMapper.map(saved, TermDTO.class);
+    }
+
+    private String message(String code) {
+        return messageSource.getMessage(code, null, LocaleContextHolder.getLocale());
     }
 }

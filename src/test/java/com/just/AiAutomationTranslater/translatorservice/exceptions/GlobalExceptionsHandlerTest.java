@@ -1,16 +1,39 @@
 package com.just.AiAutomationTranslater.translatorservice.exceptions;
 
 import com.just.AiAutomationTranslater.translatorservice.security.DailyQuotaExceededException;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.CannotCreateTransactionException;
+
+import java.util.Locale;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class GlobalExceptionsHandlerTest {
 
-    private final GlobalExceptionsHandler handler = new GlobalExceptionsHandler();
+    private final GlobalExceptionsHandler handler = new GlobalExceptionsHandler(messageSource());
+
+    private static ResourceBundleMessageSource messageSource() {
+        ResourceBundleMessageSource messageSource = new ResourceBundleMessageSource();
+        messageSource.setBasename("languages.messages");
+        messageSource.setDefaultEncoding("UTF-8");
+        return messageSource;
+    }
+
+    @BeforeEach
+    void setDefaultLocale() {
+        LocaleContextHolder.setLocale(Locale.ENGLISH);
+    }
+
+    @AfterEach
+    void resetLocale() {
+        LocaleContextHolder.resetLocaleContext();
+    }
 
     @Test
     void accessDeniedResponseDoesNotExposeInternalExceptionMessage() {
@@ -20,6 +43,16 @@ class GlobalExceptionsHandlerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().getMessage()).isEqualTo("Access denied");
+    }
+
+    @Test
+    void accessDeniedResponseUsesRequestLocale() {
+        LocaleContextHolder.setLocale(Locale.forLanguageTag("ar"));
+
+        var response = handler.handleAccessDenied(new AccessDeniedException("internal authorization rule"));
+
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getMessage()).isEqualTo("تم رفض الوصول");
     }
 
     @Test
@@ -39,6 +72,17 @@ class GlobalExceptionsHandlerTest {
         assertThat(response.getHeaders().getFirst("Retry-After")).isEqualTo("60");
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().getStatusCode()).isEqualTo(429);
+        assertThat(response.getBody().getMessage()).isEqualTo("Daily limit reached. Please try again later.");
+    }
+
+    @Test
+    void dailyQuotaExceededUsesRequestLocale() {
+        LocaleContextHolder.setLocale(Locale.forLanguageTag("ar"));
+
+        var response = handler.handleDailyQuotaExceeded(new DailyQuotaExceededException(60_000));
+
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getMessage()).isEqualTo("تم بلوغ الحد اليومي. يرجى المحاولة مرة أخرى لاحقًا.");
     }
 
     @Test
@@ -49,6 +93,7 @@ class GlobalExceptionsHandlerTest {
         assertThat(response.getHeaders().getFirst("Retry-After")).isEqualTo("5");
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().getStatusCode()).isEqualTo(503);
+        assertThat(response.getBody().getMessage()).isEqualTo("Request protection is temporarily unavailable.");
     }
 
     @Test

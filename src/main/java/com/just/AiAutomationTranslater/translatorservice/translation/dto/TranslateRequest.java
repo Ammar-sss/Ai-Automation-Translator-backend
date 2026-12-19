@@ -13,14 +13,14 @@ Flutter to spring
 @Data
 public class TranslateRequest {
 
-    @NotBlank(message = "term is required")
-    @Size(max = 255, message = "term must be at most 255 characters")
-    @Pattern(regexp = "[^\\p{Cc}\\p{Zl}\\p{Zp}]*", message = "term must not contain control characters or line separators")
+    @NotBlank(message = "{validation.translation.term.required}")
+    @Size(max = 255, message = "{validation.translation.term.too.long}")
+    @Pattern(regexp = "[^\\p{Cc}\\p{Zl}\\p{Zp}]*", message = "{validation.translation.term.control.characters}")
     private String termWord;
 
-    @NotNull(message = "source language is required")
+    @NotNull(message = "{validation.source.language.required}")
     private Language sourceLanguage;
 
-    @NotNull(message = "target language is required")
+    @NotNull(message = "{validation.target.language.required}")
     private Language targetLanguage;
 }

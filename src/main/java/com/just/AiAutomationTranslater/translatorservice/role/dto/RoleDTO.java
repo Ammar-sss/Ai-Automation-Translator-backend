@@ -10,8 +10,8 @@ public class RoleDTO {
 
     private Long id;
 
-    @NotBlank(message = "Role name must not be empty")
-    @Size(max = 255, message = "Role name must be at most 255 characters")
-    @Pattern(regexp = "^[^\\x00]*$", message = "Role name must not contain null characters")
+    @NotBlank(message = "{validation.role.name.required}")
+    @Size(max = 255, message = "{validation.role.name.too.long}")
+    @Pattern(regexp = "^[^\\x00]*$", message = "{validation.role.name.null.character}")
     private String roleName;
 }

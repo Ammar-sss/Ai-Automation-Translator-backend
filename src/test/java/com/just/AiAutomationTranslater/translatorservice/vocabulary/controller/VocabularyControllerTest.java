@@ -10,7 +10,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -22,6 +24,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 
 import java.util.List;
+import java.util.Locale;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
@@ -32,6 +35,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.hamcrest.Matchers.containsString;
 
 @ExtendWith(MockitoExtension.class)
 class VocabularyControllerTest {
@@ -39,20 +43,31 @@ class VocabularyControllerTest {
     @Mock
     private VocabularyService vocabularyService;
 
+    @Spy
+    private ResourceBundleMessageSource messageSource = messageSource();
+
     @InjectMocks
     private VocabularyController vocabularyController;
 
     private MockMvc mockMvc;
     private LocalValidatorFactoryBean validator;
 
+    private static ResourceBundleMessageSource messageSource() {
+        ResourceBundleMessageSource messageSource = new ResourceBundleMessageSource();
+        messageSource.setBasename("languages.messages");
+        messageSource.setDefaultEncoding("UTF-8");
+        return messageSource;
+    }
+
     @BeforeEach
     void setUp() {
         validator = new LocalValidatorFactoryBean();
+        validator.setValidationMessageSource(messageSource);
         validator.afterPropertiesSet();
         mockMvc = MockMvcBuilders.standaloneSetup(vocabularyController)
                 .setValidator(validator)
                 .setCustomArgumentResolvers(new PageableHandlerMethodArgumentResolver())
-                .setControllerAdvice(new GlobalExceptionsHandler())
+                .setControllerAdvice(new GlobalExceptionsHandler(messageSource))
                 .build();
     }
 
@@ -81,13 +96,30 @@ class VocabularyControllerTest {
     }
 
     @Test
+    void confirmTermSave_whenArabicLocaleIsRequested_returnsArabicMessage() throws Exception {
+        given(vocabularyService.confirmTermSave(any())).willReturn(termDTO("hello"));
+
+        mockMvc.perform(post("/api/v1/vocabulary")
+                        .locale(Locale.forLanguageTag("ar"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"termWord":"hello","sourceLanguage":"ENGLISH","targetLanguage":"FRENCH",
+                                 "termDefinitions":["greeting"]}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("تم حفظ المصطلح بنجاح"));
+    }
+
+    @Test
     void confirmTermSave_rejectsInvalidRequestWithoutCallingService() throws Exception {
         mockMvc.perform(post("/api/v1/vocabulary")
+                        .locale(Locale.forLanguageTag("ar"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"termWord":" ","sourceLanguage":"ENGLISH"}
                                 """))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("المصطلح مطلوب")));
 
         verifyNoInteractions(vocabularyService);
     }

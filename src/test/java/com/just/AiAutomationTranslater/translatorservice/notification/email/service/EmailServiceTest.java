@@ -10,6 +10,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.mail.MailPreparationException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -17,6 +18,7 @@ import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.IContext;
 
 import java.util.Properties;
+import java.util.Locale;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -41,7 +43,10 @@ class EmailServiceTest {
 
     @BeforeEach
     void setUp() {
-        emailService = new EmailService(mailSender, templateEngine);
+        ResourceBundleMessageSource messageSource = new ResourceBundleMessageSource();
+        messageSource.setBasename("languages.messages");
+        messageSource.setDefaultEncoding("UTF-8");
+        emailService = new EmailService(mailSender, templateEngine, messageSource);
         ReflectionTestUtils.setField(emailService, "fromAddress", "no-reply@example.com");
         ReflectionTestUtils.setField(emailService, "expirationMinutes", 5L);
     }
@@ -53,13 +58,14 @@ class EmailServiceTest {
         given(mailSender.createMimeMessage()).willReturn(message);
         given(templateEngine.process(eq("email/verify-email"), any(IContext.class))).willReturn(htmlContent);
 
-        emailService.sendVerificationEmail("user@example.com", "test-user", "123456");
+        emailService.sendVerificationEmail("user@example.com", "test-user", "123456", Locale.ENGLISH);
 
         ArgumentCaptor<IContext> contextCaptor = ArgumentCaptor.forClass(IContext.class);
         verify(templateEngine).process(eq("email/verify-email"), contextCaptor.capture());
         assertThat(contextCaptor.getValue().getVariable("username")).isEqualTo("test-user");
         assertThat(contextCaptor.getValue().getVariable("code")).isEqualTo("123456");
         assertThat(contextCaptor.getValue().getVariable("expirationMinutes")).isEqualTo(5L);
+        assertThat(contextCaptor.getValue().getLocale()).isEqualTo(Locale.ENGLISH);
         assertThat(message.getFrom()[0].toString()).isEqualTo("no-reply@example.com");
         assertThat(message.getAllRecipients()[0].toString()).isEqualTo("user@example.com");
         assertThat(message.getSubject()).isEqualTo("Your verification code");
@@ -70,6 +76,21 @@ class EmailServiceTest {
     }
 
     @Test
+    void sendVerificationEmail_usesRequestedLocaleForSubjectAndTemplate() throws Exception {
+        MimeMessage message = new MimeMessage(Session.getInstance(new Properties()));
+        given(mailSender.createMimeMessage()).willReturn(message);
+        given(templateEngine.process(eq("email/verify-email"), any(IContext.class))).willReturn("<p>Code</p>");
+
+        emailService.sendVerificationEmail("user@example.com", "test-user", "123456",
+                Locale.forLanguageTag("ar"));
+
+        ArgumentCaptor<IContext> contextCaptor = ArgumentCaptor.forClass(IContext.class);
+        verify(templateEngine).process(eq("email/verify-email"), contextCaptor.capture());
+        assertThat(contextCaptor.getValue().getLocale()).isEqualTo(Locale.forLanguageTag("ar"));
+        assertThat(message.getSubject()).isEqualTo("رمز التحقق من بريدك الإلكتروني");
+    }
+
+    @Test
     void sendVerificationEmail_whenMessageCannotBeBuilt_throwsMailPreparationException() throws Exception {
         MimeMessage message = mock(MimeMessage.class);
         given(mailSender.createMimeMessage()).willReturn(message);
@@ -77,7 +98,8 @@ class EmailServiceTest {
         doThrow(new MessagingException("Could not set sender address"))
                 .when(message).setFrom(any(Address.class));
 
-        assertThatThrownBy(() -> emailService.sendVerificationEmail("user@example.com", "test-user", "123456"))
+        assertThatThrownBy(() -> emailService.sendVerificationEmail(
+                "user@example.com", "test-user", "123456", Locale.ENGLISH))
                 .isInstanceOf(MailPreparationException.class)
                 .hasMessage("Could not build verification email");
 

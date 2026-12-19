@@ -13,6 +13,7 @@ import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.MessageSource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -38,6 +39,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     private final ObjectMapper objectMapper;
     private final RedisRateLimiter redisRateLimiter;
+    private final MessageSource messageSource;
     private final int registerIpDaily;
     private final int dataReadPerUserMinute;
     private final int dataWritePerUserMinute;
@@ -45,11 +47,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
     public RateLimitFilter(
             ObjectMapper objectMapper,
             RedisRateLimiter redisRateLimiter,
+            MessageSource messageSource,
             @Value("${app.quota.register-per-ip-daily:20}") int registerIpDaily,
             @Value("${app.quota.data-read-per-user-minute:120}") int dataReadPerUserMinute,
             @Value("${app.quota.data-write-per-user-minute:30}") int dataWritePerUserMinute) {
         this.objectMapper = objectMapper;
         this.redisRateLimiter = redisRateLimiter;
+        this.messageSource = messageSource;
         this.registerIpDaily = registerIpDaily;
         this.dataReadPerUserMinute = dataReadPerUserMinute;
         this.dataWritePerUserMinute = dataWritePerUserMinute;
@@ -66,8 +70,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
             int count = healthCheckCounts.get(getClientIpKey(request), _ -> new AtomicInteger())
                     .incrementAndGet();
             if (count > HEALTH_CHECKS_PER_MINUTE) {
-                reject(response, new RedisRateLimiter.Consumption(false, 0, 60_000),
-                        "Too many health checks. Please try again later.");
+                reject(request, response, new RedisRateLimiter.Consumption(false, 0, 60_000),
+                        "error.rate.limit.health.exceeded");
                 return;
             }
             filterChain.doFilter(request, response);
@@ -85,19 +89,19 @@ public class RateLimitFilter extends OncePerRequestFilter {
         try {
             shortWindow = redisRateLimiter.consumeToken(limit.key(), limit.capacity(), limit.refillPeriod());
             if (!shortWindow.allowed()) {
-                reject(response, shortWindow, "Too many requests. Please try again later.");
+                reject(request, response, shortWindow, "error.rate.limit.exceeded");
                 return;
             }
 
             daily = consumeDaily(request, path);
         } catch (RateLimitUnavailableException e) {
             log.error("Shared rate limiter unavailable; rejecting request", e);
-            rejectUnavailable(response);
+            rejectUnavailable(request, response);
             return;
         }
 
         if (daily != null && !daily.allowed()) {
-            reject(response, daily, "Daily limit reached. Please try again tomorrow.");
+            reject(request, response, daily, "error.rate.limit.daily.exceeded");
             return;
         }
 
@@ -106,23 +110,26 @@ public class RateLimitFilter extends OncePerRequestFilter {
     }
 
     private void reject(
+            HttpServletRequest request,
             HttpServletResponse response,
             RedisRateLimiter.Consumption consumption,
-            String message) throws IOException {
+            String messageCode) throws IOException {
         long waitSeconds = Math.max(1, (consumption.retryAfterMillis() + 999) / 1_000);
         response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
         response.setHeader("Retry-After", Long.toString(waitSeconds));
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        objectMapper.writeValue(response.getWriter(), Response.message(429, message));
+        objectMapper.writeValue(response.getWriter(), Response.message(429,
+                messageSource.getMessage(messageCode, null, request.getLocale())));
     }
 
-    private void rejectUnavailable(HttpServletResponse response) throws IOException {
+    private void rejectUnavailable(HttpServletRequest request, HttpServletResponse response) throws IOException {
         response.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
         response.setHeader("Retry-After", "5");
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         objectMapper.writeValue(
                 response.getWriter(),
-                Response.message(503, "Request protection is temporarily unavailable."));
+                Response.message(503, messageSource.getMessage(
+                        "error.rate.limit.unavailable", null, request.getLocale())));
     }
 
     private RateLimitSpec resolveLimit(HttpServletRequest request, String path) {

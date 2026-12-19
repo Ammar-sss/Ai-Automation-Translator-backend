@@ -7,6 +7,7 @@ import com.just.AiAutomationTranslater.translatorservice.tts.ai.TtsAiClient;
 import com.just.AiAutomationTranslater.translatorservice.tts.dto.TtsRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Set;
@@ -24,7 +25,14 @@ class TtsServiceImplTest {
 
     private final TtsAiClient ttsAiClient = mock(TtsAiClient.class);
     private final AiQuotaService aiQuotaService = mock(AiQuotaService.class);
-    private final TtsServiceImpl ttsService = new TtsServiceImpl(ttsAiClient, aiQuotaService);
+    private final TtsServiceImpl ttsService = new TtsServiceImpl(ttsAiClient, aiQuotaService, messageSource());
+
+    private static ResourceBundleMessageSource messageSource() {
+        ResourceBundleMessageSource messageSource = new ResourceBundleMessageSource();
+        messageSource.setBasename("languages.messages");
+        messageSource.setDefaultEncoding("UTF-8");
+        return messageSource;
+    }
 
     @BeforeEach
     void setUp() {

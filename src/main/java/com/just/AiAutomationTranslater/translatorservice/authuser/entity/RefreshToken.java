@@ -31,17 +31,14 @@ public class RefreshToken {
     @Builder.Default
     private boolean revoked = false;
 
-    @Column(nullable = true)
+    @Column()
     private Instant revokedDate;
 
-    @Column(nullable = true)
+    @Column()
     private String replacedByToken; // Token that replaced this one (for rotation tracking)
 
     public boolean isExpired() {
         return Instant.now().isAfter(expiryDate);
     }
 
-    public boolean isActive() {
-        return !revoked && !isExpired();
-    }
 }

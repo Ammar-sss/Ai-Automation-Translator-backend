@@ -9,14 +9,14 @@ import lombok.Data;
 
 @Data
 public class TtsRequest {
-    @NotBlank(message = "Text is required")
-    @Size(max = 300, message = "Text exceeds maximum character limit")
+    @NotBlank(message = "{validation.tts.text.required}")
+    @Size(max = 300, message = "{validation.tts.text.too.long}")
     private String text;
 
-    @NotNull(message = "Language is required")
+    @NotNull(message = "{validation.tts.language.required}")
     private Language language;
 
     // Optional: Flutter can override the default voice if needed
-    @Pattern(regexp = "[A-Za-z0-9]{1,64}", message = "Invalid voice id")
+    @Pattern(regexp = "[A-Za-z0-9]{1,64}", message = "{validation.tts.voice.invalid}")
     private String voiceId;
 }

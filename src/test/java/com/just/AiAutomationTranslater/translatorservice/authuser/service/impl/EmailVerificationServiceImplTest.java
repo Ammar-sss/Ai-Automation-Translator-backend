@@ -10,16 +10,21 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.repository.Ver
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
 import com.just.AiAutomationTranslater.translatorservice.security.VerificationCodeHasher;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Instant;
+import java.util.Locale;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -46,14 +51,30 @@ class EmailVerificationServiceImplTest {
     @Mock
     private VerificationCodeHasher verificationCodeHasher;
 
+    @Spy
+    private ResourceBundleMessageSource messageSource = messageSource();
+
     @InjectMocks
     private EmailVerificationServiceImpl emailVerificationService;
 
+    private static ResourceBundleMessageSource messageSource() {
+        ResourceBundleMessageSource messageSource = new ResourceBundleMessageSource();
+        messageSource.setBasename("languages.messages");
+        messageSource.setDefaultEncoding("UTF-8");
+        return messageSource;
+    }
+
     @BeforeEach
     void setUp() {
+        LocaleContextHolder.setLocale(Locale.ENGLISH);
         ReflectionTestUtils.setField(emailVerificationService, "codeExpirationMinutes", 3L);
         ReflectionTestUtils.setField(emailVerificationService, "maxVerificationAttempts", 5);
         ReflectionTestUtils.setField(emailVerificationService, "maxCodesPerDay", 10);
+    }
+
+    @AfterEach
+    void resetLocale() {
+        LocaleContextHolder.resetLocaleContext();
     }
 
     @Test
@@ -101,6 +122,17 @@ class EmailVerificationServiceImplTest {
 
         verify(verificationTokenRepository, never()).markUsed(eq(12L), any(Instant.class));
         verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    void verifyEmail_invalidCodeUsesRequestLocale() {
+        LocaleContextHolder.setLocale(Locale.forLanguageTag("ar"));
+        given(userRepository.findByEmail("user@example.com")).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> emailVerificationService.verifyEmail(
+                verificationRequest("user@example.com", "123456")))
+                .isInstanceOf(UnauthorizedAccessException.class)
+                .hasMessage("رمز التحقق غير صالح أو منتهي الصلاحية");
     }
 
     @Test
@@ -163,6 +195,7 @@ class EmailVerificationServiceImplTest {
     @Test
     void issueVerificationCode_whenUnderDailyLimitStoresHashAndPublishesEmailEvent() {
         User user = user();
+        LocaleContextHolder.setLocale(Locale.forLanguageTag("ar"));
         given(verificationTokenRepository.countByUserIdAndCreatedAtAfter(eq(7L), any(Instant.class)))
                 .willReturn(2L);
         given(verificationCodeHasher.hash(eq(7L), matches("\\d{6}"))).willReturn("new-token-hash");
@@ -182,6 +215,7 @@ class EmailVerificationServiceImplTest {
         assertThat(event.email()).isEqualTo("user@example.com");
         assertThat(event.username()).isEqualTo("test-user");
         assertThat(event.code()).matches("\\d{6}");
+        assertThat(event.locale()).isEqualTo(Locale.forLanguageTag("ar"));
     }
 
     private User user() {

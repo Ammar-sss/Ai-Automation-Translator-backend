@@ -12,11 +12,14 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
+
+import java.util.Locale;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
@@ -28,6 +31,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.hamcrest.Matchers.containsString;
 
 @ExtendWith(MockitoExtension.class)
 class TtsControllerTest {
@@ -44,10 +48,14 @@ class TtsControllerTest {
     @BeforeEach
     void setUp() {
         validator = new LocalValidatorFactoryBean();
+        ResourceBundleMessageSource messageSource = new ResourceBundleMessageSource();
+        messageSource.setBasename("languages.messages");
+        messageSource.setDefaultEncoding("UTF-8");
+        validator.setValidationMessageSource(messageSource);
         validator.afterPropertiesSet();
         mockMvc = MockMvcBuilders.standaloneSetup(ttsController)
                 .setValidator(validator)
-                .setControllerAdvice(new GlobalExceptionsHandler())
+                .setControllerAdvice(new GlobalExceptionsHandler(messageSource))
                 .build();
     }
 
@@ -77,13 +85,15 @@ class TtsControllerTest {
     @Test
     void synthesize_rejectsInvalidRequestWithoutCallingService() throws Exception {
         mockMvc.perform(post("/api/v1/tts/synthesize")
+                        .locale(Locale.forLanguageTag("ar"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .accept(MediaType.valueOf("audio/mpeg"))
                         .content("""
                                 {"text":" ","language":"ENGLISH"}
                                 """))
                 .andExpect(status().isBadRequest())
-                .andExpect(content().contentType(MediaType.APPLICATION_JSON));
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.message", containsString("النص مطلوب")));
 
         verifyNoInteractions(ttsService);
     }

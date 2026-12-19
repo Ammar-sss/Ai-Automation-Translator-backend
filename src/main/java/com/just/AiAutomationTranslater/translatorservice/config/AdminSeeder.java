@@ -8,7 +8,6 @@ import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundExce
 import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
 import com.just.AiAutomationTranslater.translatorservice.role.repository.RoleRepository;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
@@ -24,7 +23,6 @@ import java.util.Set;
 
 @Component
 @RequiredArgsConstructor
-@Slf4j
 public class AdminSeeder implements ApplicationRunner {
 
     private final UserRepository userRepository;

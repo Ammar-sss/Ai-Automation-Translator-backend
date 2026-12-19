@@ -7,11 +7,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -22,6 +24,13 @@ import static org.mockito.Mockito.verify;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class RateLimitFilterTest {
+
+    private ResourceBundleMessageSource messageSource() {
+        ResourceBundleMessageSource messageSource = new ResourceBundleMessageSource();
+        messageSource.setBasename("languages.messages");
+        messageSource.setDefaultEncoding("UTF-8");
+        return messageSource;
+    }
 
     @BeforeEach
     void setUp() {
@@ -41,6 +50,7 @@ class RateLimitFilterTest {
         RateLimitFilter filter = new RateLimitFilter(
                 new ObjectMapper(),
                 redisRateLimiter,
+                messageSource(),
                 20,
                 120,
                 30);
@@ -66,6 +76,7 @@ class RateLimitFilterTest {
         RateLimitFilter filter = new RateLimitFilter(
                 new ObjectMapper(),
                 redisRateLimiter,
+                messageSource(),
                 20,
                 120,
                 30);
@@ -92,18 +103,21 @@ class RateLimitFilterTest {
                         new RedisRateLimiter.Consumption(true, 0, 0),
                         new RedisRateLimiter.Consumption(false, 0, 60_000));
         RateLimitFilter filter = new RateLimitFilter(
-                new ObjectMapper(), redisRateLimiter, 20, 120, 30);
+                new ObjectMapper(), redisRateLimiter, messageSource(), 20, 120, 30);
         MockHttpServletResponse lastResponse = null;
         for (int i = 0; i < 6; i++) {
             MockHttpServletRequest request = new MockHttpServletRequest();
             request.setServletPath("/api/v1/translate");
             request.setRemoteAddr("192.0.2.2");
+            request.addPreferredLocale(Locale.forLanguageTag("ar"));
             lastResponse = new MockHttpServletResponse();
             filter.doFilter(request, lastResponse, new MockFilterChain());
         }
 
         assertEquals(429, lastResponse.getStatus());
         assertEquals("60", lastResponse.getHeader("Retry-After"));
+        org.assertj.core.api.Assertions.assertThat(lastResponse.getContentAsString())
+                .contains("عدد كبير جدًا من الطلبات");
         verify(redisRateLimiter, org.mockito.Mockito.times(6)).consumeToken(
                 org.mockito.ArgumentMatchers.contains("minute:translate:ip:"),
                 eq(5),
@@ -119,7 +133,7 @@ class RateLimitFilterTest {
         given(redisRateLimiter.consumeDaily(org.mockito.ArgumentMatchers.contains("daily:register:"), eq(20)))
                 .willReturn(new RedisRateLimiter.Consumption(false, 0, 3_600_000));
         RateLimitFilter filter = new RateLimitFilter(
-                new ObjectMapper(), redisRateLimiter, 20, 120, 30);
+                new ObjectMapper(), redisRateLimiter, messageSource(), 20, 120, 30);
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setServletPath("/api/v1/auth/register");
         request.setRemoteAddr("192.0.2.3");
@@ -143,7 +157,7 @@ class RateLimitFilterTest {
         given(redisRateLimiter.consumeToken(anyString(), eq(20), eq(Duration.ofMinutes(1))))
                 .willReturn(new RedisRateLimiter.Consumption(true, 19, 0));
         RateLimitFilter filter = new RateLimitFilter(
-                new ObjectMapper(), redisRateLimiter, 20, 120, 30);
+                new ObjectMapper(), redisRateLimiter, messageSource(), 20, 120, 30);
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setServletPath("/api/v1/translate");
         request.setRemoteAddr("192.0.2.4");
@@ -168,7 +182,7 @@ class RateLimitFilterTest {
         given(redisRateLimiter.consumeToken(anyString(), eq(120), eq(Duration.ofMinutes(1))))
                 .willReturn(new RedisRateLimiter.Consumption(true, 119, 0));
         RateLimitFilter filter = new RateLimitFilter(
-                new ObjectMapper(), redisRateLimiter, 20, 120, 30);
+                new ObjectMapper(), redisRateLimiter, messageSource(), 20, 120, 30);
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setMethod("GET");
         request.setServletPath("/api/v1/vocabulary");
@@ -190,7 +204,7 @@ class RateLimitFilterTest {
         given(redisRateLimiter.consumeToken(anyString(), eq(30), eq(Duration.ofMinutes(1))))
                 .willReturn(new RedisRateLimiter.Consumption(true, 29, 0));
         RateLimitFilter filter = new RateLimitFilter(
-                new ObjectMapper(), redisRateLimiter, 20, 120, 30);
+                new ObjectMapper(), redisRateLimiter, messageSource(), 20, 120, 30);
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setMethod("POST");
         request.setServletPath("/api/v1/vocabulary");
@@ -208,7 +222,7 @@ class RateLimitFilterTest {
     void healthChecksAreLocallyLimitedWithoutRedis() throws Exception {
         RedisRateLimiter redisRateLimiter = mock(RedisRateLimiter.class);
         RateLimitFilter filter = new RateLimitFilter(
-                new ObjectMapper(), redisRateLimiter, 20, 120, 30);
+                new ObjectMapper(), redisRateLimiter, messageSource(), 20, 120, 30);
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setServletPath("/actuator/health/readiness");
         request.setRemoteAddr("192.0.2.5");

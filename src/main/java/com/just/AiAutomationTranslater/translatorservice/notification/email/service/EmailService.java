@@ -4,6 +4,7 @@ import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.MessageSource;
 import org.springframework.mail.MailPreparationException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
@@ -12,6 +13,7 @@ import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.Context;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
@@ -19,6 +21,7 @@ public class EmailService {
 
     private final JavaMailSender mailSender;
     private final TemplateEngine templateEngine;
+    private final MessageSource messageSource;
 
     @Value("${app.mail.from}")
     private String fromAddress;
@@ -26,8 +29,8 @@ public class EmailService {
     @Value("${app.verification.code-expiration-minutes}")
     private long expirationMinutes;
 
-    public void sendVerificationEmail(String toEmail, String username, String code) {
-        Context context = new Context();
+    public void sendVerificationEmail(String toEmail, String username, String code, Locale locale) {
+        Context context = new Context(locale);
         context.setVariable("username", username);
         context.setVariable("code", code);
         context.setVariable("expirationMinutes", expirationMinutes);
@@ -39,7 +42,7 @@ public class EmailService {
             MimeMessageHelper helper = new MimeMessageHelper(message, StandardCharsets.UTF_8.name());
             helper.setFrom(fromAddress);
             helper.setTo(toEmail);
-            helper.setSubject("Your verification code");
+            helper.setSubject(messageSource.getMessage("email.verification.subject", null, locale));
             helper.setText(htmlContent, true);
             mailSender.send(message);
         } catch (MessagingException ex) {

@@ -12,6 +12,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mail.MailAuthenticationException;
 import org.springframework.mail.MailSendException;
 
+import java.util.Locale;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
@@ -43,7 +45,7 @@ class VerificationEmailListenerTest {
 
         listener.onVerificationEmailRequested(event);
 
-        verify(emailService).sendVerificationEmail(event.email(), event.username(), event.code());
+        verify(emailService).sendVerificationEmail(event.email(), event.username(), event.code(), event.locale());
         assertThat(counter("sent")).isEqualTo(1);
     }
 
@@ -51,11 +53,11 @@ class VerificationEmailListenerTest {
     void onVerificationEmailRequested_whenAuthenticationFails_doesNotRetry() {
         VerificationEmailEvent event = verificationEmailEvent();
         doThrow(new MailAuthenticationException("Invalid credentials"))
-                .when(emailService).sendVerificationEmail(event.email(), event.username(), event.code());
+                .when(emailService).sendVerificationEmail(event.email(), event.username(), event.code(), event.locale());
 
         listener.onVerificationEmailRequested(event);
 
-        verify(emailService).sendVerificationEmail(event.email(), event.username(), event.code());
+        verify(emailService).sendVerificationEmail(event.email(), event.username(), event.code(), event.locale());
         assertThat(counter("auth_failed")).isEqualTo(1);
     }
 
@@ -63,11 +65,11 @@ class VerificationEmailListenerTest {
     void onVerificationEmailRequested_whenUnexpectedErrorOccurs_doesNotRetry() {
         VerificationEmailEvent event = verificationEmailEvent();
         doThrow(new IllegalStateException("Template failed"))
-                .when(emailService).sendVerificationEmail(event.email(), event.username(), event.code());
+                .when(emailService).sendVerificationEmail(event.email(), event.username(), event.code(), event.locale());
 
         listener.onVerificationEmailRequested(event);
 
-        verify(emailService).sendVerificationEmail(event.email(), event.username(), event.code());
+        verify(emailService).sendVerificationEmail(event.email(), event.username(), event.code(), event.locale());
         assertThat(counter("error")).isEqualTo(1);
     }
 
@@ -76,11 +78,12 @@ class VerificationEmailListenerTest {
         VerificationEmailEvent event = verificationEmailEvent();
         doThrow(new MailSendException("Temporary connection failure"))
                 .doNothing()
-                .when(emailService).sendVerificationEmail(event.email(), event.username(), event.code());
+                .when(emailService).sendVerificationEmail(event.email(), event.username(), event.code(), event.locale());
 
         listener.onVerificationEmailRequested(event);
 
-        verify(emailService, times(2)).sendVerificationEmail(event.email(), event.username(), event.code());
+        verify(emailService, times(2)).sendVerificationEmail(
+                event.email(), event.username(), event.code(), event.locale());
         assertThat(counter("sent")).isEqualTo(1);
     }
 
@@ -88,16 +91,17 @@ class VerificationEmailListenerTest {
     void onVerificationEmailRequested_whenTransientFailuresAreExhausted_recordsFailure() {
         VerificationEmailEvent event = verificationEmailEvent();
         doThrow(new MailSendException("Temporary connection failure"))
-                .when(emailService).sendVerificationEmail(event.email(), event.username(), event.code());
+                .when(emailService).sendVerificationEmail(event.email(), event.username(), event.code(), event.locale());
 
         listener.onVerificationEmailRequested(event);
 
-        verify(emailService, times(3)).sendVerificationEmail(event.email(), event.username(), event.code());
+        verify(emailService, times(3)).sendVerificationEmail(
+                event.email(), event.username(), event.code(), event.locale());
         assertThat(counter("retries_exhausted")).isEqualTo(1);
     }
 
     private VerificationEmailEvent verificationEmailEvent() {
-        return new VerificationEmailEvent("user@example.com", "test-user", "123456");
+        return new VerificationEmailEvent("user@example.com", "test-user", "123456", Locale.forLanguageTag("ar"));
     }
 
     private double counter(String result) {

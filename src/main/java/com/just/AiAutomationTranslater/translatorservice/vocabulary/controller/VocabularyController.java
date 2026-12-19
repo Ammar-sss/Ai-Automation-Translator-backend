@@ -6,6 +6,8 @@ import com.just.AiAutomationTranslater.translatorservice.vocabulary.dto.TermDTO;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.service.VocabularyService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -19,29 +21,34 @@ import org.springframework.web.bind.annotation.*;
 public class VocabularyController {
 
     private final VocabularyService vocabularyService;
+    private final MessageSource messageSource;
 
     @PostMapping
     public ResponseEntity<Response<TermDTO>> confirmTermSave(@Valid @RequestBody SaveTermRequest request) {
         TermDTO termDTO = vocabularyService.confirmTermSave(request);
-        return ResponseEntity.ok(Response.ok(termDTO, "Term saved successfully"));
+        return ResponseEntity.ok(Response.ok(termDTO, message("vocabulary.term.saved")));
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<Response<TermDTO>> getTermById(@Valid @PathVariable Long id) {
         TermDTO termDTO = vocabularyService.getTermById(id);
-        return ResponseEntity.ok(Response.ok(termDTO, "Term retrieved successfully by id"));
+        return ResponseEntity.ok(Response.ok(termDTO, message("vocabulary.term.retrieved")));
     }
 
     @GetMapping
     public ResponseEntity<Response<Page<TermDTO>>> getAllTerms(
             @PageableDefault(size = 20, sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
         Page<TermDTO> termPage = vocabularyService.getAllTerms(pageable);
-        return ResponseEntity.ok(Response.ok(termPage, "All Term retrieved successfully"));
+        return ResponseEntity.ok(Response.ok(termPage, message("vocabulary.terms.retrieved.all")));
     }
 
     @DeleteMapping("/{id}")
     public ResponseEntity<Response<Void>> deleteTermById(@Valid @PathVariable Long id) {
         vocabularyService.deleteTermById(id);
-        return ResponseEntity.ok(Response.message(200, "Term deleted successfully by id"));
+        return ResponseEntity.ok(Response.message(200, message("vocabulary.term.deleted")));
+    }
+
+    private String message(String code) {
+        return messageSource.getMessage(code, null, LocaleContextHolder.getLocale());
     }
 }

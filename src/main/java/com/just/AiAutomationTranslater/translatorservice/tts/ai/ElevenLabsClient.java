@@ -4,6 +4,8 @@ import com.just.AiAutomationTranslater.translatorservice.exceptions.TtsException
 import com.just.AiAutomationTranslater.translatorservice.tts.dto.ElevenLabsPayload;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -18,13 +20,16 @@ public class ElevenLabsClient implements TtsAiClient {
 
     private final RestClient restClient;
     private final String modelId;
+    private final MessageSource messageSource;
 
     public ElevenLabsClient(
             @Value("${elevenlabs.api-key}") String apiKey,
             @Value("${elevenlabs.base-url:https://api.elevenlabs.io/v1}") String baseUrl,
-            @Value("${elevenlabs.model-id:eleven_v4}") String modelId) {
+            @Value("${elevenlabs.model-id:eleven_v4}") String modelId,
+            MessageSource messageSource) {
 
         this.modelId = modelId;
+        this.messageSource = messageSource;
 
         HttpClient httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
@@ -63,13 +68,17 @@ public class ElevenLabsClient implements TtsAiClient {
                     .body(byte[].class);
         } catch (Exception e) {
             log.error("ElevenLabs TTS request failed for voice: {}", voiceId, e);
-            throw new TtsException("Speech synthesis temporarily unavailable");
+            throw new TtsException(message("tts.unavailable"));
         }
 
         if (audio == null || audio.length == 0) {
             log.error("ElevenLabs returned empty audio for voice: {}", voiceId);
-            throw new TtsException("Speech synthesis temporarily unavailable");
+            throw new TtsException(message("tts.unavailable"));
         }
         return audio;
+    }
+
+    private String message(String code) {
+        return messageSource.getMessage(code, null, LocaleContextHolder.getLocale());
     }
 }

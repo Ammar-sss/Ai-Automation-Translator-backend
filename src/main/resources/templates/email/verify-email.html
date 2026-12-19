@@ -1,5 +1,7 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org" lang="en" xml:lang="en">
+<html xmlns:th="http://www.thymeleaf.org" lang="en" xml:lang="en"
+      th:lang="${#locale.language}" th:attr="xml:lang=${#locale.language}"
+      th:dir="#{email.verification.direction}">
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
@@ -8,7 +10,7 @@
   <meta name="format-detection" content="telephone=no, address=no, email=no, date=no, url=no"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="supported-color-schemes" content="light dark"/>
-  <title>Verify your email</title>
+  <title th:text="#{email.verification.title}">Verify your email</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -101,10 +103,12 @@
 <body class="email-bg" style="margin: 0; padding: 0; width: 100%; background-color: #F4F5F7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #111827; -webkit-font-smoothing: antialiased;">
 <!-- Inbox preheader -->
 <div style="display: none; font-size: 1px; color: #F4F5F7; line-height: 1px; max-height: 0; max-width: 0; opacity: 0; overflow: hidden; mso-hide: all;">
-  Your verification code expires in <span th:text="${expirationMinutes}">2</span> minutes.&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;
+  <span th:text="#{email.verification.preheader(${expirationMinutes})}">Your verification code expires soon.</span>&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;
 </div>
 
-<div role="article" aria-roledescription="email" aria-label="Verify your email" lang="en">
+<div role="article" aria-roledescription="email"
+     th:attr="aria-label=#{email.verification.title},lang=${#locale.language}"
+     th:dir="#{email.verification.direction}">
   <table role="presentation" class="email-bg" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #F4F5F7;">
     <tr>
       <td align="center" class="email-outer-pad" style="padding: 40px 16px;">
@@ -118,12 +122,12 @@
             <td class="email-card-pad" style="padding: 40px 36px;">
               <!-- Primary heading -->
               <h1 class="email-heading" style="margin: 0 0 12px 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 24px; line-height: 32px; font-weight: 700; letter-spacing: -0.02em; color: #111827;">
-                Welcome, <span th:text="${username}">User</span>!
+                <span th:text="#{email.verification.welcome(${username})}">Welcome, User!</span>
               </h1>
 
               <!-- Lead instruction -->
               <p class="email-body-text" style="margin: 0 0 24px 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 16px; line-height: 24px; color: #374151;">
-                Your verification code is:
+                <span th:text="#{email.verification.instruction}">Your verification code is:</span>
               </p>
 
               <!-- Verification code surface -->
@@ -137,7 +141,7 @@
 
               <!-- Expiration notice -->
               <p class="email-body-text" style="margin: 0 0 28px 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; line-height: 22px; color: #374151;">
-                It expires in <strong class="email-strong" style="font-weight: 600; color: #111827;" th:text="${expirationMinutes}">2</strong> minutes.
+                <span th:text="#{email.verification.expiration(${expirationMinutes})}">It expires soon.</span>
               </p>
 
               <!-- Divider + disclaimer -->
@@ -145,7 +149,7 @@
                 <tr>
                   <td class="email-divider" style="border-top: 1px solid #E5E7EB; padding-top: 20px;">
                     <p class="email-muted-text" style="margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 13px; line-height: 20px; color: #4B5563;">
-                      If you didn't create an account, you can safely ignore this email.
+                      <span th:text="#{email.verification.ignore}">If you didn't create an account, you can safely ignore this email.</span>
                     </p>
                   </td>
                 </tr>

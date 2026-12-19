@@ -11,13 +11,16 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 
 import java.util.Set;
+import java.util.Locale;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
@@ -26,6 +29,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.hamcrest.Matchers.containsString;
 
 @ExtendWith(MockitoExtension.class)
 class TranslateControllerTest {
@@ -33,20 +37,49 @@ class TranslateControllerTest {
     @Mock
     private TranslationService translationService;
 
+    @Spy
+    private ResourceBundleMessageSource messageSource = messageSource();
+
     @InjectMocks
     private TranslateController translateController;
 
     private MockMvc mockMvc;
     private LocalValidatorFactoryBean validator;
 
+    private static ResourceBundleMessageSource messageSource() {
+        ResourceBundleMessageSource messageSource = new ResourceBundleMessageSource();
+        messageSource.setBasename("languages.messages");
+        messageSource.setDefaultEncoding("UTF-8");
+        return messageSource;
+    }
+
     @BeforeEach
     void setUp() {
         validator = new LocalValidatorFactoryBean();
+        validator.setValidationMessageSource(messageSource);
         validator.afterPropertiesSet();
         mockMvc = MockMvcBuilders.standaloneSetup(translateController)
                 .setValidator(validator)
-                .setControllerAdvice(new GlobalExceptionsHandler())
+                .setControllerAdvice(new GlobalExceptionsHandler(messageSource))
                 .build();
+    }
+
+    @Test
+    void translate_whenArabicLocaleIsRequested_returnsArabicMessage() throws Exception {
+        AiResponse response = AiResponse.builder()
+                .termWord("hello")
+                .termDefinitions(Set.of("bonjour"))
+                .build();
+        given(translationService.translate(any())).willReturn(response);
+
+        mockMvc.perform(post("/api/v1/translate")
+                        .locale(Locale.forLanguageTag("ar"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"termWord":"hello","sourceLanguage":"ENGLISH","targetLanguage":"FRENCH"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("تمت الترجمة بنجاح"));
     }
 
     @AfterEach
@@ -81,11 +114,13 @@ class TranslateControllerTest {
     @Test
     void translate_whenRequestIsInvalidReturnsBadRequestWithoutCallingService() throws Exception {
         mockMvc.perform(post("/api/v1/translate")
+                        .locale(Locale.forLanguageTag("ar"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"termWord":" ","sourceLanguage":"ENGLISH"}
                                 """))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("المصطلح مطلوب")));
 
         verifyNoInteractions(translationService);
     }

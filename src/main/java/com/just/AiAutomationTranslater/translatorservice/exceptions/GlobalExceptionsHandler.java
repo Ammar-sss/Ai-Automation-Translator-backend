@@ -8,6 +8,8 @@ import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.QueryTimeoutException;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -31,6 +33,16 @@ import java.util.stream.Collectors;
 @Slf4j
 public class GlobalExceptionsHandler {
 
+    private final MessageSource messageSource;
+
+    public GlobalExceptionsHandler(MessageSource messageSource) {
+        this.messageSource = messageSource;
+    }
+
+    private String message(String code) {
+        return messageSource.getMessage(code, null, LocaleContextHolder.getLocale());
+    }
+
     private ResponseEntity<Response<Void>> buildResponseEntity(HttpStatus status, String message) {
         return ResponseEntity.status(status)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -42,17 +54,17 @@ public class GlobalExceptionsHandler {
 
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<Response<Void>> handleAccessDenied(AccessDeniedException ignored) {
-        return buildResponseEntity(HttpStatus.FORBIDDEN, "Access denied");
+        return buildResponseEntity(HttpStatus.FORBIDDEN, message("error.access.denied"));
     }
 
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     public ResponseEntity<Response<Void>> handleMethodNotAllowed() {
-        return buildResponseEntity(HttpStatus.METHOD_NOT_ALLOWED, "Method not allowed");
+        return buildResponseEntity(HttpStatus.METHOD_NOT_ALLOWED, message("error.method.not.allowed"));
     }
 
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<Response<Void>> handleNoResource() {
-        return buildResponseEntity(HttpStatus.NOT_FOUND, "Resource not found");
+        return buildResponseEntity(HttpStatus.NOT_FOUND, message("error.resource.not.found"));
     }
 
     @ExceptionHandler(Exception.class)
@@ -63,7 +75,7 @@ public class GlobalExceptionsHandler {
 
         log.error("Unexpected error", ex);
 
-        return buildResponseEntity(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred. Please try again later.");
+        return buildResponseEntity(HttpStatus.INTERNAL_SERVER_ERROR, message("error.unexpected"));
     }
 
     private ResponseEntity<Response<Void>> handleFrameworkError(ErrorResponse errorResponse, Exception ex) {
@@ -74,10 +86,10 @@ public class GlobalExceptionsHandler {
             log.warn("Request rejected: {}", ex.getMessage());
         }
 
-        String detail = errorResponse.getBody().getDetail();
+        String message = message(status.is5xxServerError() ? "error.unexpected" : "error.request.processing");
         Response<Void> body = Response.<Void>builder()
                 .statusCode(status.value())
-                .message(detail != null ? detail : "Request could not be processed")
+                .message(message)
                 .build();
 
         return ResponseEntity.status(status)
@@ -104,7 +116,7 @@ public class GlobalExceptionsHandler {
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Response<Void>> handleInvalidArgument() {
         log.warn("Invalid request argument");
-        return buildResponseEntity(HttpStatus.BAD_REQUEST, "Invalid request");
+        return buildResponseEntity(HttpStatus.BAD_REQUEST, message("error.invalid.request"));
     }
 
     @ExceptionHandler(DailyQuotaExceededException.class)
@@ -113,7 +125,7 @@ public class GlobalExceptionsHandler {
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                 .header("Retry-After", Long.toString(retryAfterSeconds))
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Response.message(429, ex.getMessage()));
+                .body(Response.message(429, message("error.daily.quota.exceeded")));
     }
 
     @ExceptionHandler(RateLimitUnavailableException.class)
@@ -121,7 +133,7 @@ public class GlobalExceptionsHandler {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .header("Retry-After", "5")
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Response.message(503, "Request protection is temporarily unavailable."));
+                .body(Response.message(503, message("error.rate.limit.unavailable")));
     }
 
     @ExceptionHandler(UnauthorizedAccessException.class)

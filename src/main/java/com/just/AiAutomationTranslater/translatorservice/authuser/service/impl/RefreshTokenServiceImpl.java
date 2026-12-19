@@ -16,6 +16,8 @@ import io.jsonwebtoken.JwtException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.modelmapper.ModelMapper;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,6 +36,7 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
     private final UserRepository userRepository;
     private final JwtService jwtService;
     private final ModelMapper modelMapper;
+    private final MessageSource messageSource;
 
     @Override
     public LoginResponse createSession(User user) {
@@ -52,28 +55,28 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
             String hashedToken = TokenHasher.sha256(refreshToken);
 
             RefreshToken storedToken = refreshTokenRepository.findByToken(hashedToken)
-                    .orElseThrow(() -> new UnauthorizedAccessException("Invalid refresh token"));
+                    .orElseThrow(() -> new UnauthorizedAccessException(message("refresh.token.invalid")));
 
             if (!storedToken.getUserEmail().equalsIgnoreCase(emailFromToken)) {
-                throw new UnauthorizedAccessException("Token subject mismatch");
+                throw new UnauthorizedAccessException(message("refresh.token.subject.mismatch"));
             }
 
             if (storedToken.isRevoked()) {
                 if (shouldRevokeAllSessionsForReusedToken(storedToken, Instant.now())) {
                     refreshTokenRepository.revokeAllByUserEmail(storedToken.getUserEmail(), Instant.now());
                 }
-                throw new UnauthorizedAccessException("Revoked token reused. Session terminated.");
+                throw new UnauthorizedAccessException(message("refresh.token.revoked.reused"));
             }
 
             if (storedToken.isExpired()) {
-                throw new UnauthorizedAccessException("Expired refresh token");
+                throw new UnauthorizedAccessException(message("refresh.token.expired"));
             }
 
             User user = userRepository.findByEmail(storedToken.getUserEmail())
-                    .orElseThrow(() -> new UnauthorizedAccessException("User not found"));
+                    .orElseThrow(() -> new UnauthorizedAccessException(message("user.not.found")));
 
             if (!user.isEnabled()) {
-                throw new UnauthorizedAccessException("Account is disabled");
+                throw new UnauthorizedAccessException(message("refresh.account.disabled"));
             }
 
             String newRefreshToken = jwtService.generateRefreshToken(user.getEmail());
@@ -86,14 +89,14 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
                 if (shouldRevokeAllSessionsForReusedToken(latestToken, Instant.now())) {
                     refreshTokenRepository.revokeAllByUserEmail(storedToken.getUserEmail(), Instant.now());
                 }
-                throw new UnauthorizedAccessException("Revoked token reused. Session terminated.");
+                throw new UnauthorizedAccessException(message("refresh.token.revoked.reused"));
             }
 
             String newAccessToken = jwtService.generateAccessToken(user.getEmail());
             return buildLoginResponse(hashedNewRefreshToken, user, newRefreshToken, newAccessToken);
         } catch (JwtException | IllegalArgumentException e) {
             log.warn("Malformed or expired refresh JWT: {}", e.getMessage());
-            throw new UnauthorizedAccessException("Invalid or expired refresh token");
+            throw new UnauthorizedAccessException(message("refresh.token.invalid.or.expired"));
         }
     }
 
@@ -108,7 +111,7 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
     public void logout(String refreshToken) {
         String hashedToken = TokenHasher.sha256(refreshToken);
         RefreshToken storedToken = refreshTokenRepository.findByToken(hashedToken)
-                .orElseThrow(() -> new UnauthorizedAccessException("Invalid refresh token"));
+                .orElseThrow(() -> new UnauthorizedAccessException(message("refresh.token.invalid")));
 
         storedToken.setRevoked(true);
         storedToken.setRevokedDate(Instant.now());
@@ -139,5 +142,9 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         response.setUser(modelMapper.map(user, UserDTO.class));
         response.setRoles(roles);
         return response;
+    }
+
+    private String message(String code) {
+        return messageSource.getMessage(code, null, LocaleContextHolder.getLocale());
     }
 }

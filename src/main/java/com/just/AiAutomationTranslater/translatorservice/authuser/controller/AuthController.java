@@ -12,6 +12,8 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.service.Refres
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.AuthService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -23,11 +25,12 @@ public class AuthController {
     private final AuthService authService;
     private final EmailVerificationService emailVerificationService;
     private final RefreshTokenService refreshTokenService;
+    private final MessageSource messageSource;
 
     @PostMapping("/login")
     public ResponseEntity<Response<LoginResponse>> login(@Valid @RequestBody LoginRequest loginRequest) {
         LoginResponse response = authService.login(loginRequest);
-        return ResponseEntity.ok(Response.ok(response, "Login Successful"));
+        return ResponseEntity.ok(Response.ok(response, message("auth.login.success")));
     }
 
     @PostMapping("/register")
@@ -35,31 +38,35 @@ public class AuthController {
         authService.register(registerRequest);
         return ResponseEntity.accepted().body(Response.message(
                 202,
-                "If this address can be registered, verification instructions will be sent."));
+                message("auth.register.accepted")));
     }
 
     @PostMapping("/refresh")
     public ResponseEntity<Response<LoginResponse>> refreshToken(@Valid @RequestBody RefreshTokenRequest request) {
         LoginResponse response = refreshTokenService.refreshToken(request.getRefreshToken());
-        return ResponseEntity.ok(Response.ok(response, "Token refreshed successfully"));
+        return ResponseEntity.ok(Response.ok(response, message("auth.token.refreshed")));
     }
 
     @PostMapping("/logout")
     public ResponseEntity<Response<Void>> logout(@Valid @RequestBody RefreshTokenRequest request) {
         refreshTokenService.logout(request.getRefreshToken());
-        return ResponseEntity.ok(Response.message(200, "Logged out successfully"));
+        return ResponseEntity.ok(Response.message(200, message("auth.logout.success")));
     }
 
     @PostMapping("/verify-email")
     public ResponseEntity<Response<Void>> verifyEmail(@Valid @RequestBody VerifyEmailRequest request) {
         emailVerificationService.verifyEmail(request);
-        return ResponseEntity.ok(Response.message(200, "Email verified successfully"));
+        return ResponseEntity.ok(Response.message(200, message("auth.email.verified")));
     }
 
     @PostMapping("/resend-verification")
     public ResponseEntity<Response<Void>> resendVerification(@Valid @RequestBody ResendVerificationRequest request) {
         emailVerificationService.resendVerification(request);
         return ResponseEntity.ok(Response.message(200,
-                "If an unverified account exists for this email, a verification code has been sent."));
+                message("auth.verification.resent")));
+    }
+
+    private String message(String code) {
+        return messageSource.getMessage(code, null, LocaleContextHolder.getLocale());
     }
 }
