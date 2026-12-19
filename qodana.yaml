@@ -1,13 +1,10 @@
+####################################################################################################################
+# WARNING: Do not store sensitive information in this file, as its contents will be included in the Qodana report. #
+####################################################################################################################
+
 version: "1.0"
-
+linter: qodana-jvm
 profile:
-  name: qodana.starter
-
-exclude:
-  # Ignores transitive scanner noise in pom.xml where Mend has insufficient information
-  - name: VulnerableDeclaredDependencyInspection
-    paths:
-      - pom.xml
-
-projectJDK: "25"
-linter: jetbrains/qodana-jvm:2026.2
+  name: qodana.recommended
+include:
+  - name: CheckDependencyLicenses
