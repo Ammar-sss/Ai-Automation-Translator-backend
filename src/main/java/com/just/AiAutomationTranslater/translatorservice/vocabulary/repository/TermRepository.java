@@ -23,8 +23,27 @@ public interface TermRepository extends JpaRepository<Term, Long> {
     @EntityGraph(attributePaths = {"termDefinitions", "termExamples", "exampleDefinitions"})
     Optional<Term> findByIdAndUserId(Long id, Long userId);
 
-    boolean existsByTermWordAndUserIdAndSourceLanguageAndTargetLanguage(
-            String termWord, Long userId, Language source, Language target);
+    @EntityGraph(attributePaths = {"termDefinitions", "termExamples", "exampleDefinitions"})
+    @Query("select t from Term t where t.user.id = :userId "
+            + "and lower(trim(t.termWord)) = lower(trim(:termWord)) "
+            + "and t.sourceLanguage = :source and t.targetLanguage = :target")
+    Optional<Term> findByNormalizedKey(
+            @Param("termWord") String termWord,
+            @Param("userId") Long userId,
+            @Param("source") Language source,
+            @Param("target") Language target);
+
+    @Query("select case when count(t) > 0 then true else false end from Term t "
+            + "where t.user.id = :userId "
+            + "and lower(trim(t.termWord)) = lower(trim(:termWord)) "
+            + "and t.sourceLanguage = :source and t.targetLanguage = :target "
+            + "and (:excludedId is null or t.id <> :excludedId)")
+    boolean existsByNormalizedKey(
+            @Param("termWord") String termWord,
+            @Param("userId") Long userId,
+            @Param("source") Language source,
+            @Param("target") Language target,
+            @Param("excludedId") Long excludedId);
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from Term t where t.id = :id and t.user.id = :userId")

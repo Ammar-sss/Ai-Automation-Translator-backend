@@ -6,6 +6,7 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.service.UserSe
 import com.just.AiAutomationTranslater.translatorservice.exceptions.BadRequestException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.ConflictException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
+import com.just.AiAutomationTranslater.translatorservice.enums.Language;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.dto.SaveTermRequest;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.dto.TermDTO;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.Example;
@@ -48,6 +49,17 @@ public class VocabularyServiceImpl implements  VocabularyService {
 
     @Override
     @Transactional(readOnly = true)
+    public TermDTO findTermByWordAndLanguages(
+            String termWord, Language sourceLanguage, Language targetLanguage) {
+        User user = userService.getCurrentUser();
+        Term term = termRepository.findByNormalizedKey(
+                        termWord, user.getId(), sourceLanguage, targetLanguage)
+                .orElseThrow(() -> new NotFoundException(message("vocabulary.term.not.found")));
+        return modelMapper.map(term, TermDTO.class);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public Page<TermDTO> getAllTerms(Pageable pageable) {
         User user = userService.getCurrentUser();
         Sort sort = Sort.unsorted();
@@ -78,8 +90,8 @@ public class VocabularyServiceImpl implements  VocabularyService {
         User user = userRepository.findByIdForUpdate(currentUser.getId())
                 .orElseThrow(() -> new NotFoundException(message("user.not.found")));
 
-        if (termRepository.existsByTermWordAndUserIdAndSourceLanguageAndTargetLanguage(
-                req.getTermWord(), user.getId(), req.getSourceLanguage(), req.getTargetLanguage())) {
+        if (termRepository.existsByNormalizedKey(
+                req.getTermWord(), user.getId(), req.getSourceLanguage(), req.getTargetLanguage(), null)) {
             throw new ConflictException(message("vocabulary.term.already.exists"));
         }
         int maxTermsPerUser = 5_000;
@@ -94,6 +106,10 @@ public class VocabularyServiceImpl implements  VocabularyService {
                 .user(user)
                 .build();
 
+        return getTermDTO(req, term);
+    }
+
+    private TermDTO getTermDTO(SaveTermRequest req, Term term) {
         if (req.getTermDefinitions() != null) {
             for (String defi : req.getTermDefinitions()) {
                 TermDefinition termDefinition = new TermDefinition();
@@ -117,6 +133,30 @@ public class VocabularyServiceImpl implements  VocabularyService {
         Term saved = termRepository.save(term);
 
         return modelMapper.map(saved, TermDTO.class);
+    }
+
+    @Override
+    @Transactional
+    public TermDTO updateTerm(Long id, SaveTermRequest req) {
+        User currentUser = userService.getCurrentUser();
+        User user = userRepository.findByIdForUpdate(currentUser.getId())
+                .orElseThrow(() -> new NotFoundException(message("user.not.found")));
+        Term term = termRepository.findByIdAndUserId(id, user.getId())
+                .orElseThrow(() -> new NotFoundException(message("vocabulary.term.not.found")));
+
+        if (termRepository.existsByNormalizedKey(
+                req.getTermWord(), user.getId(), req.getSourceLanguage(), req.getTargetLanguage(), id)) {
+            throw new ConflictException(message("vocabulary.term.already.exists"));
+        }
+
+        term.setTermWord(req.getTermWord());
+        term.setSourceLanguage(req.getSourceLanguage());
+        term.setTargetLanguage(req.getTargetLanguage());
+        term.getTermDefinitions().clear();
+        term.getTermExamples().clear();
+        term.getExampleDefinitions().clear();
+
+        return getTermDTO(req, term);
     }
 
     private String message(String code) {

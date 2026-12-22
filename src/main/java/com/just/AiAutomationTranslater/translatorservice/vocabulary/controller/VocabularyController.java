@@ -1,5 +1,6 @@
 package com.just.AiAutomationTranslater.translatorservice.vocabulary.controller;
 
+import com.just.AiAutomationTranslater.translatorservice.enums.Language;
 import com.just.AiAutomationTranslater.translatorservice.res.Response;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.dto.SaveTermRequest;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.dto.TermDTO;
@@ -27,6 +28,24 @@ public class VocabularyController {
     public ResponseEntity<Response<TermDTO>> confirmTermSave(@Valid @RequestBody SaveTermRequest request) {
         TermDTO termDTO = vocabularyService.confirmTermSave(request);
         return ResponseEntity.ok(Response.ok(termDTO, message("vocabulary.term.saved")));
+    }
+
+    @GetMapping("/match")
+    public ResponseEntity<Response<TermDTO>> findTermByWordAndLanguages(
+            @RequestParam String termWord,
+            @RequestParam Language sourceLanguage,
+            @RequestParam Language targetLanguage) {
+        TermDTO termDTO = vocabularyService.findTermByWordAndLanguages(
+                termWord, sourceLanguage, targetLanguage);
+        return ResponseEntity.ok(Response.ok(termDTO, message("vocabulary.term.matched")));
+    }
+
+    @PutMapping("/{id}")
+    public ResponseEntity<Response<TermDTO>> updateTerm(
+            @PathVariable Long id,
+            @Valid @RequestBody SaveTermRequest request) {
+        TermDTO termDTO = vocabularyService.updateTerm(id, request);
+        return ResponseEntity.ok(Response.ok(termDTO, message("vocabulary.term.updated")));
     }
 
     @GetMapping("/{id}")
