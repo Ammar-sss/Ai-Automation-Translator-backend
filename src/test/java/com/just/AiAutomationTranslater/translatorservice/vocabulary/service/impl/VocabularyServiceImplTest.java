@@ -94,6 +94,36 @@ class VocabularyServiceImplTest {
     }
 
     @Test
+    void findTermByWordAndLanguages_returnsOnlyTheCurrentUsersMatchingTerm() {
+        User user = currentUser();
+        Term term = term("hello", user);
+        TermDTO expected = termDTO("hello");
+        given(userService.getCurrentUser()).willReturn(user);
+        given(termRepository.findByNormalizedKey(
+                "hello", USER_ID, Language.ENGLISH, Language.FRENCH)).willReturn(Optional.of(term));
+        given(modelMapper.map(term, TermDTO.class)).willReturn(expected);
+
+        TermDTO result = vocabularyService.findTermByWordAndLanguages(
+                "hello", Language.ENGLISH, Language.FRENCH);
+
+        assertThat(result).isSameAs(expected);
+        verify(termRepository).findByNormalizedKey(
+                "hello", USER_ID, Language.ENGLISH, Language.FRENCH);
+    }
+
+    @Test
+    void findTermByWordAndLanguages_returnsNotFoundForAnotherUsersTerm() {
+        given(userService.getCurrentUser()).willReturn(currentUser());
+        given(termRepository.findByNormalizedKey(
+                "hello", USER_ID, Language.ENGLISH, Language.FRENCH)).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> vocabularyService.findTermByWordAndLanguages(
+                "hello", Language.ENGLISH, Language.FRENCH))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessage("Term not found");
+    }
+
+    @Test
     void getAllTerms_usesCurrentUserAndMapsPageContent() {
         User user = currentUser();
         Pageable pageable = PageRequest.of(1, 10);
@@ -151,8 +181,8 @@ class VocabularyServiceImplTest {
         SaveTermRequest request = saveRequest();
         given(userService.getCurrentUser()).willReturn(user);
         given(userRepository.findByIdForUpdate(USER_ID)).willReturn(Optional.of(user));
-        given(termRepository.existsByTermWordAndUserIdAndSourceLanguageAndTargetLanguage(
-                "hello", USER_ID, Language.ENGLISH, Language.FRENCH)).willReturn(true);
+        given(termRepository.existsByNormalizedKey(
+                "hello", USER_ID, Language.ENGLISH, Language.FRENCH, null)).willReturn(true);
 
         assertThatThrownBy(() -> vocabularyService.confirmTermSave(request))
                 .isInstanceOf(ConflictException.class)
@@ -169,8 +199,8 @@ class VocabularyServiceImplTest {
         TermDTO expected = termDTO("hello");
         given(userService.getCurrentUser()).willReturn(user);
         given(userRepository.findByIdForUpdate(USER_ID)).willReturn(Optional.of(user));
-        given(termRepository.existsByTermWordAndUserIdAndSourceLanguageAndTargetLanguage(
-                "hello", USER_ID, Language.ENGLISH, Language.FRENCH)).willReturn(false);
+        given(termRepository.existsByNormalizedKey(
+                "hello", USER_ID, Language.ENGLISH, Language.FRENCH, null)).willReturn(false);
         given(termRepository.countByUserId(USER_ID)).willReturn(0L);
         given(termRepository.save(any(Term.class))).willAnswer(invocation -> invocation.getArgument(0));
         given(modelMapper.map(any(Term.class), org.mockito.ArgumentMatchers.eq(TermDTO.class)))
@@ -208,13 +238,70 @@ class VocabularyServiceImplTest {
         User user = currentUser();
         given(userService.getCurrentUser()).willReturn(user);
         given(userRepository.findByIdForUpdate(USER_ID)).willReturn(Optional.of(user));
-        given(termRepository.existsByTermWordAndUserIdAndSourceLanguageAndTargetLanguage(
-                "hello", USER_ID, Language.ENGLISH, Language.FRENCH)).willReturn(false);
+        given(termRepository.existsByNormalizedKey(
+                "hello", USER_ID, Language.ENGLISH, Language.FRENCH, null)).willReturn(false);
         given(termRepository.countByUserId(USER_ID)).willReturn(5_000L);
 
         assertThatThrownBy(() -> vocabularyService.confirmTermSave(saveRequest()))
                 .isInstanceOf(ConflictException.class)
                 .hasMessage("Vocabulary limit reached for this account");
+
+        verify(termRepository, never()).save(any(Term.class));
+    }
+
+    @Test
+    void updateTerm_replacesTermDataForAnOwnedRecord() {
+        User user = currentUser();
+        Term existing = term("hello", user);
+        TermDTO expected = termDTO("hello");
+        given(userService.getCurrentUser()).willReturn(user);
+        given(userRepository.findByIdForUpdate(USER_ID)).willReturn(Optional.of(user));
+        given(termRepository.findByIdAndUserId(8L, USER_ID)).willReturn(Optional.of(existing));
+        given(termRepository.existsByNormalizedKey(
+                "hello", USER_ID, Language.ENGLISH, Language.FRENCH, 8L)).willReturn(false);
+        given(termRepository.save(existing)).willReturn(existing);
+        given(modelMapper.map(existing, TermDTO.class)).willReturn(expected);
+
+        TermDTO result = vocabularyService.updateTerm(8L, saveRequest());
+
+        assertThat(result).isSameAs(expected);
+        assertThat(existing.getTermDefinitions())
+                .extracting(TermDefinition::getWordDefinition)
+                .containsExactlyInAnyOrder("greeting", "salutation");
+        assertThat(existing.getTermExamples())
+                .extracting(Example::getExampleSentence)
+                .containsExactly("hello there");
+        assertThat(existing.getExampleDefinitions())
+                .extracting(ExampleDefinition::getExampleDefinition)
+                .containsExactly("bonjour");
+        verify(termRepository).save(existing);
+    }
+
+    @Test
+    void updateTerm_rejectsRecordsNotOwnedByCurrentUser() {
+        given(userService.getCurrentUser()).willReturn(currentUser());
+        given(userRepository.findByIdForUpdate(USER_ID)).willReturn(Optional.of(currentUser()));
+        given(termRepository.findByIdAndUserId(8L, USER_ID)).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> vocabularyService.updateTerm(8L, saveRequest()))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessage("Term not found");
+
+        verify(termRepository, never()).save(any(Term.class));
+    }
+
+    @Test
+    void updateTerm_rejectsDuplicateKeyOwnedByTheSameUser() {
+        User user = currentUser();
+        given(userService.getCurrentUser()).willReturn(user);
+        given(userRepository.findByIdForUpdate(USER_ID)).willReturn(Optional.of(user));
+        given(termRepository.findByIdAndUserId(8L, USER_ID)).willReturn(Optional.of(term("old", user)));
+        given(termRepository.existsByNormalizedKey(
+                "hello", USER_ID, Language.ENGLISH, Language.FRENCH, 8L)).willReturn(true);
+
+        assertThatThrownBy(() -> vocabularyService.updateTerm(8L, saveRequest()))
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("Term already exists for this language pair");
 
         verify(termRepository, never()).save(any(Term.class));
     }

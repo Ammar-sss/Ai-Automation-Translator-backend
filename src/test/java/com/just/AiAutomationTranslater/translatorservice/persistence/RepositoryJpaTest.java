@@ -72,6 +72,32 @@ class RepositoryJpaTest {
     }
 
     @Test
+    @DisplayName("Normalized vocabulary lookup preserves language-pair and owner boundaries")
+    void normalizedVocabularyLookupIsScopedToOwnerAndOrderedLanguagePair() {
+        User owner = saveUser("match-owner");
+        User other = saveUser("match-other");
+        Term matching = term("  Hello  ", owner);
+        matching = termRepository.saveAndFlush(matching);
+        termRepository.saveAndFlush(term("hello", other));
+
+        assertThat(termRepository.findByNormalizedKey(
+                "hello", owner.getId(), Language.ENGLISH, Language.FRENCH))
+                .isPresent()
+                .get()
+                .extracting(Term::getId)
+                .isEqualTo(matching.getId());
+        assertThat(termRepository.findByNormalizedKey(
+                "hello", owner.getId(), Language.FRENCH, Language.ENGLISH)).isEmpty();
+        assertThat(termRepository.findByNormalizedKey(
+                "hello", other.getId(), Language.ENGLISH, Language.FRENCH))
+                .isPresent();
+        assertThat(termRepository.existsByNormalizedKey(
+                "HELLO", owner.getId(), Language.ENGLISH, Language.FRENCH, null)).isTrue();
+        assertThat(termRepository.existsByNormalizedKey(
+                "HELLO", owner.getId(), Language.ENGLISH, Language.FRENCH, matching.getId())).isFalse();
+    }
+
+    @Test
     @DisplayName("Term uniqueness constraint rejects duplicate vocabulary rows")
     void termUniqueConstraintRejectsDuplicateRows() {
         User owner = saveUser("unique-owner");

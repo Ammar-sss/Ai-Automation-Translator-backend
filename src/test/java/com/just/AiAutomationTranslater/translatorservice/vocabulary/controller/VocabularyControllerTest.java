@@ -3,6 +3,7 @@ package com.just.AiAutomationTranslater.translatorservice.vocabulary.controller;
 import com.just.AiAutomationTranslater.translatorservice.enums.Language;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.GlobalExceptionsHandler;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.dto.TermDTO;
+import com.just.AiAutomationTranslater.translatorservice.vocabulary.dto.SaveTermRequest;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.service.VocabularyService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,6 +34,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.hamcrest.Matchers.containsString;
@@ -135,6 +137,44 @@ class VocabularyControllerTest {
                 .andExpect(jsonPath("$.data.termWord").value("hello"));
 
         verify(vocabularyService).getTermById(8L);
+    }
+
+    @Test
+    void findTermByWordAndLanguages_returnsMatchingTermResponseEnvelope() throws Exception {
+        given(vocabularyService.findTermByWordAndLanguages(
+                "hello", Language.ENGLISH, Language.FRENCH)).willReturn(termDTO("hello"));
+
+        mockMvc.perform(get("/api/v1/vocabulary/match")
+                        .queryParam("termWord", "hello")
+                        .queryParam("sourceLanguage", "ENGLISH")
+                        .queryParam("targetLanguage", "FRENCH"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.statusCode").value(200))
+                .andExpect(jsonPath("$.message").value("Matching term retrieved successfully"))
+                .andExpect(jsonPath("$.data.termWord").value("hello"));
+
+        verify(vocabularyService).findTermByWordAndLanguages(
+                "hello", Language.ENGLISH, Language.FRENCH);
+    }
+
+    @Test
+    void updateTermById_returnsUpdatedTermResponseEnvelope() throws Exception {
+        given(vocabularyService.updateTerm(org.mockito.ArgumentMatchers.eq(8L), any(SaveTermRequest.class)))
+                .willReturn(termDTO("hello"));
+
+        mockMvc.perform(put("/api/v1/vocabulary/8")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"termWord":"hello","sourceLanguage":"ENGLISH","targetLanguage":"FRENCH",
+                                 "termDefinitions":["greeting"],"exampleSentence":"hello there","exampleDefinition":"bonjour"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.statusCode").value(200))
+                .andExpect(jsonPath("$.message").value("Term updated successfully"))
+                .andExpect(jsonPath("$.data.id").value(8))
+                .andExpect(jsonPath("$.data.termWord").value("hello"));
+
+        verify(vocabularyService).updateTerm(org.mockito.ArgumentMatchers.eq(8L), any(SaveTermRequest.class));
     }
 
     @Test
