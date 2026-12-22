@@ -234,6 +234,60 @@ class VocabularyServiceImplTest {
     }
 
     @Test
+    void confirmTermSave_ignoresBlankOptionalExampleFields() {
+        User user = currentUser();
+        SaveTermRequest request = new SaveTermRequest();
+        request.setTermWord("hello");
+        request.setSourceLanguage(Language.ENGLISH);
+        request.setTargetLanguage(Language.FRENCH);
+        request.setTermDefinitions(Set.of("greeting"));
+        request.setExampleSentence(" ");
+        request.setExampleDefinition("");
+
+        given(userService.getCurrentUser()).willReturn(user);
+        given(userRepository.findByIdForUpdate(USER_ID)).willReturn(Optional.of(user));
+        given(termRepository.existsByNormalizedKey(
+                "hello", USER_ID, Language.ENGLISH, Language.FRENCH, null)).willReturn(false);
+        given(termRepository.countByUserId(USER_ID)).willReturn(0L);
+        given(termRepository.save(any(Term.class))).willAnswer(invocation -> invocation.getArgument(0));
+        given(modelMapper.map(any(Term.class), org.mockito.ArgumentMatchers.eq(TermDTO.class)))
+                .willReturn(termDTO("hello"));
+
+        vocabularyService.confirmTermSave(request);
+
+        ArgumentCaptor<Term> termCaptor = ArgumentCaptor.forClass(Term.class);
+        verify(termRepository).save(termCaptor.capture());
+        assertThat(termCaptor.getValue().getTermExamples()).isEmpty();
+        assertThat(termCaptor.getValue().getExampleDefinitions()).isEmpty();
+    }
+
+    @Test
+    void updateTerm_ignoresBlankOptionalExampleFields() {
+        User user = currentUser();
+        Term existing = term("hello", user);
+        SaveTermRequest request = new SaveTermRequest();
+        request.setTermWord("hello");
+        request.setSourceLanguage(Language.ENGLISH);
+        request.setTargetLanguage(Language.FRENCH);
+        request.setTermDefinitions(Set.of("greeting"));
+        request.setExampleSentence("");
+        request.setExampleDefinition(" ");
+
+        given(userService.getCurrentUser()).willReturn(user);
+        given(userRepository.findByIdForUpdate(USER_ID)).willReturn(Optional.of(user));
+        given(termRepository.findByIdAndUserId(8L, USER_ID)).willReturn(Optional.of(existing));
+        given(termRepository.existsByNormalizedKey(
+                "hello", USER_ID, Language.ENGLISH, Language.FRENCH, 8L)).willReturn(false);
+        given(termRepository.save(existing)).willReturn(existing);
+        given(modelMapper.map(existing, TermDTO.class)).willReturn(termDTO("hello"));
+
+        vocabularyService.updateTerm(8L, request);
+
+        assertThat(existing.getTermExamples()).isEmpty();
+        assertThat(existing.getExampleDefinitions()).isEmpty();
+    }
+
+    @Test
     void confirmTermSave_rejectsNewTermAtPerUserLimit() {
         User user = currentUser();
         given(userService.getCurrentUser()).willReturn(user);

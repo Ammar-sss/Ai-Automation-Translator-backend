@@ -118,13 +118,13 @@ public class VocabularyServiceImpl implements  VocabularyService {
             }
         }
 
-        if (req.getExampleSentence() != null) {
+        if (req.getExampleSentence() != null && !req.getExampleSentence().isBlank()) {
             Example example = new Example();
             example.setExampleSentence(req.getExampleSentence());
             term.addTermExample(example);
         }
 
-        if (req.getExampleDefinition() != null) {
+        if (req.getExampleDefinition() != null && !req.getExampleDefinition().isBlank()) {
             ExampleDefinition exampleDefinition = new ExampleDefinition();
             exampleDefinition.setExampleDefinition(req.getExampleDefinition());
             term.addExampleDefinition(exampleDefinition);
