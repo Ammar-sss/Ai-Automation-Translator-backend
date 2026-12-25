@@ -9,24 +9,26 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.dto.LoginRespo
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.UserDTO;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.AuthService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.EmailVerificationService;
+import com.just.AiAutomationTranslater.translatorservice.authuser.service.PasswordManagementService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.RefreshTokenService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.UserService;
 import com.just.AiAutomationTranslater.translatorservice.config.JacksonConfig;
+import com.just.AiAutomationTranslater.translatorservice.common.web.ApiErrorResponseFactory;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.ConflictException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.RateLimitUnavailableException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.TranslationAiException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.TtsException;
-import com.just.AiAutomationTranslater.translatorservice.role.controller.RoleController;
-import com.just.AiAutomationTranslater.translatorservice.role.dto.RoleDTO;
-import com.just.AiAutomationTranslater.translatorservice.role.service.RoleService;
+import com.just.AiAutomationTranslater.translatorservice.authuser.role.controller.RoleController;
+import com.just.AiAutomationTranslater.translatorservice.authuser.role.dto.RoleDTO;
+import com.just.AiAutomationTranslater.translatorservice.authuser.role.service.impl.RoleServiceImpl;
 import com.just.AiAutomationTranslater.translatorservice.security.AuthFilter;
-import com.just.AiAutomationTranslater.translatorservice.security.ConcurrencyBulkheadFilter;
+import com.just.AiAutomationTranslater.translatorservice.security.ratelimit.ConcurrencyBulkheadFilter;
 import com.just.AiAutomationTranslater.translatorservice.security.CustomAccessDenialHandler;
 import com.just.AiAutomationTranslater.translatorservice.security.CustomAuthenticationEntryPoint;
 import com.just.AiAutomationTranslater.translatorservice.security.JwtService;
-import com.just.AiAutomationTranslater.translatorservice.security.RateLimitFilter;
-import com.just.AiAutomationTranslater.translatorservice.security.RateLimitUnavailableException;
-import com.just.AiAutomationTranslater.translatorservice.security.RedisRateLimiter;
+import com.just.AiAutomationTranslater.translatorservice.security.ratelimit.RateLimitFilter;
+import com.just.AiAutomationTranslater.translatorservice.security.ratelimit.RedisRateLimiter;
 import com.just.AiAutomationTranslater.translatorservice.security.SecurityConfig;
 import com.just.AiAutomationTranslater.translatorservice.translation.controller.TranslateController;
 import com.just.AiAutomationTranslater.translatorservice.translation.service.TranslationService;
@@ -61,6 +63,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -77,6 +80,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 })
 @Import({
         JacksonConfig.class,
+        ApiErrorResponseFactory.class,
         SecurityConfig.class,
         AuthFilter.class,
         RateLimitFilter.class,
@@ -104,10 +108,13 @@ class ControllerSecurityWebMvcTest {
     private RefreshTokenService refreshTokenService;
 
     @MockitoBean
+    private PasswordManagementService passwordManagementService;
+
+    @MockitoBean
     private UserService userService;
 
     @MockitoBean
-    private RoleService roleService;
+    private RoleServiceImpl roleService;
 
     @MockitoBean
     private VocabularyService vocabularyService;
@@ -162,6 +169,58 @@ class ControllerSecurityWebMvcTest {
         assertThat(readJson(registration).path("message").asText()).contains("verification");
         assertThat(login.getResponse().getStatus()).isEqualTo(200);
         assertThat(readJson(login).path("data").path("token").asText()).isEqualTo("access-token");
+    }
+
+    @Test
+    @DisplayName("Password reset routes are public and keep reset requests generic")
+    void passwordResetRoutesArePublic() throws Exception {
+        MvcResult requestReset = mockMvc.perform(post("/api/v1/auth/password/forgot")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"alice@example.com"}
+                                """))
+                .andReturn();
+        MvcResult reset = mockMvc.perform(post("/api/v1/auth/password/reset")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"alice@example.com","code":"123456","newPassword":"NewPass1!"}
+                                """))
+                .andReturn();
+
+        assertThat(requestReset.getResponse().getStatus()).isEqualTo(202);
+        assertThat(readJson(requestReset).path("message").asText()).contains("If an account exists");
+        assertThat(reset.getResponse().getStatus()).isEqualTo(200);
+        verify(passwordManagementService).requestPasswordReset("alice@example.com");
+        verify(passwordManagementService).resetPassword("alice@example.com", "123456", "NewPass1!");
+    }
+
+    @Test
+    @DisplayName("Changing a password requires authentication")
+    void passwordChangeRouteRequiresAuthentication() throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/v1/users/me/password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"currentPassword":"OldPass1!","newPassword":"NewPass1!"}
+                                """))
+                .andReturn();
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(401);
+        verifyNoInteractions(passwordManagementService);
+    }
+
+    @Test
+    @DisplayName("Authenticated users can submit a password change")
+    @WithMockUser(username = "user@example.com", roles = "USER")
+    void authenticatedPasswordChangeDelegatesToPasswordService() throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/v1/users/me/password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"currentPassword":"OldPass1!","newPassword":"NewPass1!"}
+                                """))
+                .andReturn();
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        verify(passwordManagementService).changePassword("OldPass1!", "NewPass1!");
     }
 
     @Test
@@ -264,6 +323,34 @@ class ControllerSecurityWebMvcTest {
         assertThat(result.getResponse().getStatus()).isEqualTo(403);
         assertThat(readJson(result).path("statusCode").asInt()).isEqualTo(403);
         assertThat(readJson(result).path("message").asText()).isEqualTo("Access denied");
+    }
+
+    @Test
+    @DisplayName("Only administrators can assign or remove user roles")
+    @WithMockUser(roles = "ADMIN")
+    void adminCanAssignAndRemoveUserRoles() throws Exception {
+        MvcResult assigned = mockMvc.perform(put("/api/v1/admin/10/roles/3"))
+                .andReturn();
+        MvcResult removed = mockMvc.perform(delete("/api/v1/admin/10/roles/3"))
+                .andReturn();
+
+        assertThat(assigned.getResponse().getStatus()).isEqualTo(200);
+        assertThat(readJson(assigned).path("message").asText()).isEqualTo("Role assigned to user successfully");
+        assertThat(removed.getResponse().getStatus()).isEqualTo(200);
+        assertThat(readJson(removed).path("message").asText()).isEqualTo("Role removed from user successfully");
+        verify(userService).assignRole(10L, 3L);
+        verify(userService).removeRole(10L, 3L);
+    }
+
+    @Test
+    @DisplayName("Regular users cannot change user roles")
+    @WithMockUser(username = "user@example.com", roles = "USER")
+    void regularUserCannotChangeUserRoles() throws Exception {
+        MvcResult result = mockMvc.perform(put("/api/v1/admin/10/roles/3"))
+                .andReturn();
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(403);
+        verifyNoInteractions(userService);
     }
 
     @Test
@@ -397,12 +484,44 @@ class ControllerSecurityWebMvcTest {
     @DisplayName("Authenticated users can delete their own account")
     @WithMockUser(username = "user@example.com", roles = "USER")
     void deleteMyAccountReturnsSuccessEnvelope() throws Exception {
-        MvcResult result = mockMvc.perform(delete("/api/v1/users/me"))
+        MvcResult result = mockMvc.perform(delete("/api/v1/users/me")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"password":"CurrentPassword123!"}
+                                """))
                 .andReturn();
 
         assertThat(result.getResponse().getStatus()).isEqualTo(200);
         assertThat(readJson(result).path("statusCode").asInt()).isEqualTo(200);
-        verify(userService).deleteMyAccount();
+        verify(userService).deleteMyAccount("CurrentPassword123!");
+    }
+
+    @Test
+    @DisplayName("Account deletion rejects a blank password")
+    @WithMockUser(username = "user@example.com", roles = "USER")
+    void deleteMyAccountRejectsBlankPassword() throws Exception {
+        MvcResult result = mockMvc.perform(delete("/api/v1/users/me")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"password":" "}
+                                """))
+                .andReturn();
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(400);
+        verifyNoInteractions(userService);
+    }
+
+    @Test
+    @DisplayName("Account deletion rejects a missing password")
+    @WithMockUser(username = "user@example.com", roles = "USER")
+    void deleteMyAccountRejectsMissingPassword() throws Exception {
+        MvcResult result = mockMvc.perform(delete("/api/v1/users/me")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andReturn();
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(400);
+        verifyNoInteractions(userService);
     }
 
     @Test

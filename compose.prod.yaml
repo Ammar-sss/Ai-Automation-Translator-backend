@@ -29,7 +29,7 @@ services:
     image: ghcr.io/ammar-sss/ai-automation-translater-backend:latest
     pull_policy: always
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     env_file: .env
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/translatorservice_db

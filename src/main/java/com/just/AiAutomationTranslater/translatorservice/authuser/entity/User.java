@@ -1,16 +1,14 @@
 package com.just.AiAutomationTranslater.translatorservice.authuser.entity;
 
-import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
-import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.Term;
+import com.just.AiAutomationTranslater.translatorservice.common.EmailNormalizer;
+import com.just.AiAutomationTranslater.translatorservice.authuser.role.entity.Role;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.*;
 
-import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 
 @Getter
@@ -34,7 +32,7 @@ public class User {
     private String email;
 
     public void setEmail(String email) {
-        this.email = email != null ? email.toLowerCase() : null;
+        this.email = EmailNormalizer.normalize(email);
     }
 
     @Column(nullable = false)
@@ -73,12 +71,4 @@ public class User {
     @Builder.Default
     private Set<Role> roles = new HashSet<>();
 
-    @OneToMany(mappedBy = "user", cascade = CascadeType.ALL,  orphanRemoval = true)
-    @Builder.Default
-    private List<Term> terms = new ArrayList<>();
-
-    public void addTerm(Term term) {
-        terms.add(term);
-        term.setUser(this);
-    }
 }

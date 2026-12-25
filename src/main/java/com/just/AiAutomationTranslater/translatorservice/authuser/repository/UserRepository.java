@@ -25,6 +25,10 @@ public interface UserRepository extends JpaRepository<User,Long> {
     @EntityGraph(attributePaths = "roles")
     Optional<User> findByEmail(String email);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from User u where u.email = :email")
+    Optional<User> findByEmailForUpdate(@Param("email") String email);
+
     @EntityGraph(attributePaths = "roles")
     Optional<User> findByEmailIgnoreCase(String email);
 
@@ -82,7 +86,7 @@ public interface UserRepository extends JpaRepository<User,Long> {
     @Query("update User u set u.enabled = false where u.id = :id and u.enabled = true")
     int disableIfEnabled(@Param("id") Long id);
 
-    // One DELETE; the DB cascades to user_roles, terms (and their children) and verification_tokens.
+    // One DELETE; the DB cascades to user_roles, terms (and their children), and auth tokens.
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from User u where u.id = :id")
     void deleteUserById(@Param("id") Long id);

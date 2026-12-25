@@ -10,7 +10,5 @@ public interface EmailVerificationService {
 
     void resendVerification(ResendVerificationRequest request);
 
-    boolean isDailyCapReached(User user);
-
     void issueVerificationCode(User user);
 }

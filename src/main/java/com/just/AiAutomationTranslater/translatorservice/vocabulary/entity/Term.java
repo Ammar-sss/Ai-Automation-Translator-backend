@@ -1,7 +1,6 @@
 package com.just.AiAutomationTranslater.translatorservice.vocabulary.entity;
 
-import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
-import com.just.AiAutomationTranslater.translatorservice.enums.Language;
+import com.just.AiAutomationTranslater.translatorservice.common.language.Language;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -14,12 +13,7 @@ import java.util.Set;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-@Table(
-        name = "terms",
-        uniqueConstraints = @UniqueConstraint(
-                name = "uc_user_term",
-                columnNames = {"user_id", "term_word", "source_language", "target_language"})
-)
+@Table(name = "terms")
 public class Term {
 
     @Id
@@ -39,11 +33,10 @@ public class Term {
 
     @Builder.Default
     @OneToMany(mappedBy = "term", cascade = CascadeType.ALL, orphanRemoval = true)
-    private Set<ExampleDefinition> exampleDefinitions = new HashSet<>();
+    private Set<ExampleTranslation> exampleTranslations = new HashSet<>();
 
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "user_id", nullable = false)
-    private User user;
+    @Column(name = "user_id", nullable = false)
+    private Long userId;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
@@ -73,13 +66,13 @@ public class Term {
         e.setTerm(null);
     }
 
-    public void addExampleDefinition(ExampleDefinition d) {
-        exampleDefinitions.add(d);
+    public void addExampleTranslation(ExampleTranslation d) {
+        exampleTranslations.add(d);
         d.setTerm(this);
     }
 
-    public void removeExampleDefinition(ExampleDefinition d) {
-        exampleDefinitions.remove(d);
+    public void removeExampleTranslation(ExampleTranslation d) {
+        exampleTranslations.remove(d);
         d.setTerm(null);
     }
 }

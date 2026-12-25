@@ -7,10 +7,10 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.RefreshTokenService;
+import com.just.AiAutomationTranslater.translatorservice.common.crypto.TokenHasher;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
-import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
+import com.just.AiAutomationTranslater.translatorservice.authuser.role.entity.Role;
 import com.just.AiAutomationTranslater.translatorservice.security.JwtService;
-import com.just.AiAutomationTranslater.translatorservice.security.TokenHasher;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import lombok.RequiredArgsConstructor;
@@ -113,6 +113,10 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         RefreshToken storedToken = refreshTokenRepository.findByToken(hashedToken)
                 .orElseThrow(() -> new UnauthorizedAccessException(message("refresh.token.invalid")));
 
+        if (storedToken.isRevoked() && storedToken.getReplacedByToken() != null) {
+            refreshTokenRepository.revokeAllByUserEmail(storedToken.getUserEmail(), Instant.now());
+            return;
+        }
         storedToken.setRevoked(true);
         storedToken.setRevokedDate(Instant.now());
         refreshTokenRepository.save(storedToken);

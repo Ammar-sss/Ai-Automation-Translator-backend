@@ -1,6 +1,8 @@
 package com.just.AiAutomationTranslater.translatorservice.exceptions;
 
-import com.just.AiAutomationTranslater.translatorservice.security.DailyQuotaExceededException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.just.AiAutomationTranslater.translatorservice.common.web.ApiErrorResponseFactory;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -16,7 +18,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class GlobalExceptionsHandlerTest {
 
-    private final GlobalExceptionsHandler handler = new GlobalExceptionsHandler(messageSource());
+    private final GlobalExceptionsHandler handler = createHandler();
+
+    private static GlobalExceptionsHandler createHandler() {
+        ResourceBundleMessageSource messages = messageSource();
+        return new GlobalExceptionsHandler(messages, new ApiErrorResponseFactory(new ObjectMapper(), messages));
+    }
 
     private static ResourceBundleMessageSource messageSource() {
         ResourceBundleMessageSource messageSource = new ResourceBundleMessageSource();
@@ -56,17 +63,18 @@ class GlobalExceptionsHandlerTest {
     }
 
     @Test
-    void illegalArgumentResponseDoesNotExposeInternalMessage() {
-        var response = handler.handleInvalidArgument();
+    void illegalArgumentIsTreatedAsUnexpectedServerError() {
+        var response = handler.handleAllUnknownExceptions(new IllegalArgumentException("internal bug"));
 
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
         assertThat(response.getBody()).isNotNull();
-        assertThat(response.getBody().getMessage()).isEqualTo("Invalid request");
+        assertThat(response.getBody().getMessage())
+                .isEqualTo("An unexpected error occurred. Please try again later.");
     }
 
     @Test
     void dailyQuotaExceededReturnsRetryableTooManyRequestsResponse() {
-        var response = handler.handleDailyQuotaExceeded(new DailyQuotaExceededException(60_000));
+        var response = handler.handleApiException(new DailyQuotaExceededException(60_000));
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
         assertThat(response.getHeaders().getFirst("Retry-After")).isEqualTo("60");
@@ -79,7 +87,7 @@ class GlobalExceptionsHandlerTest {
     void dailyQuotaExceededUsesRequestLocale() {
         LocaleContextHolder.setLocale(Locale.forLanguageTag("ar"));
 
-        var response = handler.handleDailyQuotaExceeded(new DailyQuotaExceededException(60_000));
+        var response = handler.handleApiException(new DailyQuotaExceededException(60_000));
 
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().getMessage()).isEqualTo("تم بلوغ الحد اليومي. يرجى المحاولة مرة أخرى لاحقًا.");
@@ -87,7 +95,8 @@ class GlobalExceptionsHandlerTest {
 
     @Test
     void rateLimiterUnavailableReturnsRetryableServiceUnavailableResponse() {
-        var response = handler.handleRateLimitUnavailable();
+        var response = handler.handleApiException(
+                new RateLimitUnavailableException(new IllegalStateException("redis offline")));
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
         assertThat(response.getHeaders().getFirst("Retry-After")).isEqualTo("5");
@@ -106,7 +115,7 @@ class GlobalExceptionsHandlerTest {
         assertThat(response.getHeaders().getContentType()).isEqualTo(org.springframework.http.MediaType.APPLICATION_JSON);
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().getMessage())
-                .isEqualTo("Database temporarily unavailable. Please try again.");
+                .isEqualTo("Service temporarily unavailable. Please retry.");
     }
 
     @Test
@@ -116,6 +125,6 @@ class GlobalExceptionsHandlerTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(response.getBody()).isNotNull();
-        assertThat(response.getBody().getMessage()).isEqualTo("Data conflicts with an existing record");
+        assertThat(response.getBody().getMessage()).isEqualTo("Data conflicts with an existing record.");
     }
 }

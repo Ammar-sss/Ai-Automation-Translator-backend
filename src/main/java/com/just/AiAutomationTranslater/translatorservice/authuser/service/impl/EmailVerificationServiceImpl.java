@@ -8,14 +8,17 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.event.Verifica
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.VerificationTokenRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.EmailVerificationService;
+import com.just.AiAutomationTranslater.translatorservice.authuser.security.PasswordPolicy;
+import com.just.AiAutomationTranslater.translatorservice.common.EmailNormalizer;
+import com.just.AiAutomationTranslater.translatorservice.authuser.security.VerificationCodeHasher;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
-import com.just.AiAutomationTranslater.translatorservice.security.VerificationCodeHasher;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,7 +27,6 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
@@ -40,6 +42,7 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
     private final ApplicationEventPublisher eventPublisher;
     private final VerificationCodeHasher verificationCodeHasher;
     private final MessageSource messageSource;
+    private final PasswordEncoder passwordEncoder;
 
     @Value("${app.verification.code-expiration-minutes:3}")
     private long codeExpirationMinutes;
@@ -53,7 +56,8 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
     @Override
     @Transactional(noRollbackFor = UnauthorizedAccessException.class)
     public void verifyEmail(VerifyEmailRequest request) {
-        String normalizedEmail = normalize(request.getEmail());
+        PasswordPolicy.validate(request.getPassword());
+        String normalizedEmail = EmailNormalizer.normalize(request.getEmail());
         User user = userRepository.findByEmail(normalizedEmail)
                 .orElseThrow(() -> new UnauthorizedAccessException(message()));
 
@@ -85,13 +89,14 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
             throw new UnauthorizedAccessException(message());
         }
 
+        user.setPassword(passwordEncoder.encode(request.getPassword()));
         user.setEmailVerified(true);
         userRepository.save(user);
     }
 
     @Override
     public void resendVerification(ResendVerificationRequest request) {
-        String normalizedEmail = normalize(request.getEmail());
+        String normalizedEmail = EmailNormalizer.normalize(request.getEmail());
         if (normalizedEmail == null) {
             return;
         }
@@ -111,8 +116,7 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
         });
     }
 
-    @Override
-    public boolean isDailyCapReached(User user) {
+    private boolean isDailyCapReached(User user) {
         long issued = verificationTokenRepository.countByUserIdAndCreatedAtAfter(
                 user.getId(), Instant.now().minus(Duration.ofHours(24)));
         return issued >= maxCodesPerDay;
@@ -128,20 +132,18 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
         verificationTokenRepository.supersedeActive(user.getId(), Instant.now());
         String code = String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
         String tokenHash = verificationCodeHasher.hash(user.getId(), code);
+        Instant expiresAt = Instant.now().plus(Duration.ofMinutes(codeExpirationMinutes));
 
         VerificationToken token = VerificationToken.builder()
                 .tokenHash(tokenHash)
                 .user(user)
-                .expiresAt(Instant.now().plus(Duration.ofMinutes(codeExpirationMinutes)))
+                .expiresAt(expiresAt)
                 .build();
         verificationTokenRepository.save(token);
         eventPublisher.publishEvent(new VerificationEmailEvent(
-                user.getEmail(), user.getUsername(), code, LocaleContextHolder.getLocale()));
+                user.getEmail(), user.getUsername(), code, LocaleContextHolder.getLocale(), expiresAt));
     }
 
-    private static String normalize(String email) {
-        return email == null ? null : email.trim().toLowerCase(Locale.ROOT);
-    }
 
     private String message() {
         return messageSource.getMessage("verification.code.invalid", null, LocaleContextHolder.getLocale());

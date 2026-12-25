@@ -4,9 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
-import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
-import com.just.AiAutomationTranslater.translatorservice.role.repository.RoleRepository;
-import com.just.AiAutomationTranslater.translatorservice.security.AiQuotaService;
+import com.just.AiAutomationTranslater.translatorservice.authuser.role.entity.Role;
+import com.just.AiAutomationTranslater.translatorservice.authuser.role.repository.RoleRepository;
+import com.just.AiAutomationTranslater.translatorservice.ai.quota.AiQuotaService;
 import com.just.AiAutomationTranslater.translatorservice.translation.dto.AiResponse;
 import com.just.AiAutomationTranslater.translatorservice.tts.ai.TtsAiClient;
 import jakarta.mail.Session;
@@ -29,7 +29,6 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import java.util.List;
 import java.util.Properties;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -92,7 +91,7 @@ class ApiLifecycleIntegrationTest {
 
         AiResponse translated = AiResponse.builder()
                 .termWord("hello")
-                .termDefinitions(Set.of("bonjour"))
+                .termDefinitions(List.of("bonjour"))
                 .exampleSentence("Hello there")
                 .exampleDefinition("Bonjour")
                 .build();

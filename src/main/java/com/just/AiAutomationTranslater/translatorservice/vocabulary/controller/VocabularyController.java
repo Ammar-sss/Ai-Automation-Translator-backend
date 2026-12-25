@@ -1,7 +1,8 @@
 package com.just.AiAutomationTranslater.translatorservice.vocabulary.controller;
 
-import com.just.AiAutomationTranslater.translatorservice.enums.Language;
-import com.just.AiAutomationTranslater.translatorservice.res.Response;
+import com.just.AiAutomationTranslater.translatorservice.common.language.Language;
+import com.just.AiAutomationTranslater.translatorservice.common.web.ApiPaths;
+import com.just.AiAutomationTranslater.translatorservice.common.web.Response;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.dto.SaveTermRequest;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.dto.TermDTO;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.service.VocabularyService;
@@ -18,7 +19,7 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/api/v1/vocabulary")
+@RequestMapping(ApiPaths.VOCABULARY)
 public class VocabularyController {
 
     private final VocabularyService vocabularyService;
@@ -30,7 +31,7 @@ public class VocabularyController {
         return ResponseEntity.ok(Response.ok(termDTO, message("vocabulary.term.saved")));
     }
 
-    @GetMapping("/match")
+    @GetMapping(ApiPaths.Vocabulary.MATCH_PATH)
     public ResponseEntity<Response<TermDTO>> findTermByWordAndLanguages(
             @RequestParam String termWord,
             @RequestParam Language sourceLanguage,
@@ -40,7 +41,7 @@ public class VocabularyController {
         return ResponseEntity.ok(Response.ok(termDTO, message("vocabulary.term.matched")));
     }
 
-    @PutMapping("/{id}")
+    @PutMapping(ApiPaths.Vocabulary.TERM_ID_PATH)
     public ResponseEntity<Response<TermDTO>> updateTerm(
             @PathVariable Long id,
             @Valid @RequestBody SaveTermRequest request) {
@@ -48,7 +49,7 @@ public class VocabularyController {
         return ResponseEntity.ok(Response.ok(termDTO, message("vocabulary.term.updated")));
     }
 
-    @GetMapping("/{id}")
+    @GetMapping(ApiPaths.Vocabulary.TERM_ID_PATH)
     public ResponseEntity<Response<TermDTO>> getTermById(@Valid @PathVariable Long id) {
         TermDTO termDTO = vocabularyService.getTermById(id);
         return ResponseEntity.ok(Response.ok(termDTO, message("vocabulary.term.retrieved")));
@@ -61,7 +62,7 @@ public class VocabularyController {
         return ResponseEntity.ok(Response.ok(termPage, message("vocabulary.terms.retrieved.all")));
     }
 
-    @DeleteMapping("/{id}")
+    @DeleteMapping(ApiPaths.Vocabulary.TERM_ID_PATH)
     public ResponseEntity<Response<Void>> deleteTermById(@Valid @PathVariable Long id) {
         vocabularyService.deleteTermById(id);
         return ResponseEntity.ok(Response.message(200, message("vocabulary.term.deleted")));

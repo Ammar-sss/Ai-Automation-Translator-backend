@@ -1,7 +1,9 @@
 package com.just.AiAutomationTranslater.translatorservice.exceptions;
 
-public class TranslationAiException extends RuntimeException {
+import org.springframework.http.HttpStatus;
+
+public class TranslationAiException extends ApiException {
     public TranslationAiException(String message) {
-        super(message);
+        super(HttpStatus.BAD_GATEWAY, message);
     }
 }

@@ -1,6 +1,6 @@
 package com.just.AiAutomationTranslater.translatorservice.vocabulary.repository;
 
-import com.just.AiAutomationTranslater.translatorservice.enums.Language;
+import com.just.AiAutomationTranslater.translatorservice.common.language.Language;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.Term;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -20,11 +20,11 @@ public interface TermRepository extends JpaRepository<Term, Long> {
 
     long countByUserId(Long userId);
 
-    @EntityGraph(attributePaths = {"termDefinitions", "termExamples", "exampleDefinitions"})
+    @EntityGraph(attributePaths = {"termDefinitions", "termExamples", "exampleTranslations"})
     Optional<Term> findByIdAndUserId(Long id, Long userId);
 
-    @EntityGraph(attributePaths = {"termDefinitions", "termExamples", "exampleDefinitions"})
-    @Query("select t from Term t where t.user.id = :userId "
+    @EntityGraph(attributePaths = {"termDefinitions", "termExamples", "exampleTranslations"})
+    @Query("select t from Term t where t.userId = :userId "
             + "and lower(trim(t.termWord)) = lower(trim(:termWord)) "
             + "and t.sourceLanguage = :source and t.targetLanguage = :target")
     Optional<Term> findByNormalizedKey(
@@ -34,7 +34,7 @@ public interface TermRepository extends JpaRepository<Term, Long> {
             @Param("target") Language target);
 
     @Query("select case when count(t) > 0 then true else false end from Term t "
-            + "where t.user.id = :userId "
+            + "where t.userId = :userId "
             + "and lower(trim(t.termWord)) = lower(trim(:termWord)) "
             + "and t.sourceLanguage = :source and t.targetLanguage = :target "
             + "and (:excludedId is null or t.id <> :excludedId)")
@@ -46,6 +46,9 @@ public interface TermRepository extends JpaRepository<Term, Long> {
             @Param("excludedId") Long excludedId);
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("delete from Term t where t.id = :id and t.user.id = :userId")
+    @Query("delete from Term t where t.id = :id and t.userId = :userId")
     int deleteOwned(@Param("id") Long id, @Param("userId") Long userId);
+
+    @Query(value = "select id from users where id = :userId for update", nativeQuery = true)
+    Optional<Long> lockUserForTermWrite(@Param("userId") Long userId);
 }

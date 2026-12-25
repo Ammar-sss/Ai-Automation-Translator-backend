@@ -1,8 +1,9 @@
 package com.just.AiAutomationTranslater.translatorservice.translation.controller;
 
-import com.just.AiAutomationTranslater.translatorservice.res.Response;
-import com.just.AiAutomationTranslater.translatorservice.translation.dto.AiResponse;
+import com.just.AiAutomationTranslater.translatorservice.common.web.ApiPaths;
+import com.just.AiAutomationTranslater.translatorservice.common.web.Response;
 import com.just.AiAutomationTranslater.translatorservice.translation.dto.TranslateRequest;
+import com.just.AiAutomationTranslater.translatorservice.translation.dto.TranslationResponse;
 import com.just.AiAutomationTranslater.translatorservice.translation.service.TranslationService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -16,15 +17,15 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/api/v1/translate")
+@RequestMapping(ApiPaths.TRANSLATE)
 public class TranslateController {
 
     private final TranslationService translationService;
     private final MessageSource messageSource;
 
     @PostMapping
-    ResponseEntity<Response<AiResponse>> translate(@Valid @RequestBody TranslateRequest request) {
-        AiResponse result = translationService.translate(request);
+    ResponseEntity<Response<TranslationResponse>> translate(@Valid @RequestBody TranslateRequest request) {
+        TranslationResponse result = translationService.translate(request);
         return ResponseEntity.ok(Response.ok(result,
                 messageSource.getMessage("translation.success", null, LocaleContextHolder.getLocale())));
     }

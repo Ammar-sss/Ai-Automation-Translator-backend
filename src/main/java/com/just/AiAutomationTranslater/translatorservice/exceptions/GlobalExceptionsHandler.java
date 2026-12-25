@@ -1,8 +1,7 @@
 package com.just.AiAutomationTranslater.translatorservice.exceptions;
 
-import com.just.AiAutomationTranslater.translatorservice.res.Response;
-import com.just.AiAutomationTranslater.translatorservice.security.DailyQuotaExceededException;
-import com.just.AiAutomationTranslater.translatorservice.security.RateLimitUnavailableException;
+import com.just.AiAutomationTranslater.translatorservice.common.web.ApiErrorResponseFactory;
+import com.just.AiAutomationTranslater.translatorservice.common.web.Response;
 import lombok.extern.slf4j.Slf4j;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -34,9 +33,11 @@ import java.util.stream.Collectors;
 public class GlobalExceptionsHandler {
 
     private final MessageSource messageSource;
+    private final ApiErrorResponseFactory errorResponses;
 
-    public GlobalExceptionsHandler(MessageSource messageSource) {
+    public GlobalExceptionsHandler(MessageSource messageSource, ApiErrorResponseFactory errorResponses) {
         this.messageSource = messageSource;
+        this.errorResponses = errorResponses;
     }
 
     private String message(String code) {
@@ -46,10 +47,14 @@ public class GlobalExceptionsHandler {
     private ResponseEntity<Response<Void>> buildResponseEntity(HttpStatus status, String message) {
         return ResponseEntity.status(status)
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Response.<Void>builder()
-                        .statusCode(status.value())
-                        .message(message)
-                        .build());
+                .body(errorResponses.fromMessage(status, message));
+    }
+
+    private ResponseEntity<Response<Void>> buildResponseEntity(
+            HttpStatus status, String messageKey, Object[] arguments) {
+        return ResponseEntity.status(status)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(errorResponses.fromKey(status, messageKey, arguments, LocaleContextHolder.getLocale()));
     }
 
     @ExceptionHandler(AccessDeniedException.class)
@@ -86,11 +91,8 @@ public class GlobalExceptionsHandler {
             log.warn("Request rejected: {}", ex.getMessage());
         }
 
-        String message = message(status.is5xxServerError() ? "error.unexpected" : "error.request.processing");
-        Response<Void> body = Response.<Void>builder()
-                .statusCode(status.value())
-                .message(message)
-                .build();
+        String messageKey = status.is5xxServerError() ? "error.unexpected" : "error.request.processing";
+        Response<Void> body = errorResponses.fromKey(status, messageKey, LocaleContextHolder.getLocale());
 
         return ResponseEntity.status(status)
                 .headers(errorResponse.getHeaders())   // e.g. Accept on 415
@@ -98,53 +100,30 @@ public class GlobalExceptionsHandler {
                 .body(body);
     }
 
-    @ExceptionHandler(NotFoundException.class)
-    public ResponseEntity<Response<Void>> handleNotFoundException(NotFoundException ex) {
-        return buildResponseEntity(HttpStatus.NOT_FOUND, ex.getMessage());
-    }
-
     @ExceptionHandler({
             HandlerMethodValidationException.class,
-            MissingServletRequestParameterException.class,
-            BadRequestException.class
+            MissingServletRequestParameterException.class
     })
     public ResponseEntity<Response<Void>> handleBadRequestException(Exception ex) {
         log.warn("Bad request encountered: {}", ex.getMessage());
-        return buildResponseEntity(HttpStatus.BAD_REQUEST, ex.getMessage());
-    }
-
-    @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<Response<Void>> handleInvalidArgument() {
-        log.warn("Invalid request argument");
         return buildResponseEntity(HttpStatus.BAD_REQUEST, message("error.invalid.request"));
     }
 
-    @ExceptionHandler(DailyQuotaExceededException.class)
-    public ResponseEntity<Response<Void>> handleDailyQuotaExceeded(DailyQuotaExceededException ex) {
-        long retryAfterSeconds = Math.max(1, (ex.getRetryAfterMillis() + 999) / 1_000);
-        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
-                .header("Retry-After", Long.toString(retryAfterSeconds))
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(Response.message(429, message("error.daily.quota.exceeded")));
-    }
+    @ExceptionHandler(ApiException.class)
+    public ResponseEntity<Response<Void>> handleApiException(ApiException ex) {
+        HttpStatus status = ex.getStatus();
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(status);
+        if (ex instanceof DailyQuotaExceededException quotaExceeded) {
+            long retryAfterSeconds = Math.max(1, (quotaExceeded.getRetryAfterMillis() + 999) / 1_000);
+            response.header("Retry-After", Long.toString(retryAfterSeconds));
+        } else if (ex instanceof RateLimitUnavailableException) {
+            response.header("Retry-After", "5");
+        }
 
-    @ExceptionHandler(RateLimitUnavailableException.class)
-    public ResponseEntity<Response<Void>> handleRateLimitUnavailable() {
-        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                .header("Retry-After", "5")
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(Response.message(503, message("error.rate.limit.unavailable")));
-    }
-
-    @ExceptionHandler(UnauthorizedAccessException.class)
-    public ResponseEntity<Response<Void>> handleUnauthorizedAccessException(UnauthorizedAccessException ex) {
-        return buildResponseEntity(HttpStatus.UNAUTHORIZED, ex.getMessage());
-    }
-
-    @ExceptionHandler(ConflictException.class)
-    public ResponseEntity<Response<Void>> handleConflictException(ConflictException ex) {
-        log.debug("Bad request: {}", ex.getMessage());
-        return buildResponseEntity(HttpStatus.CONFLICT, ex.getMessage());
+        String localizedMessage = messageSource.getMessage(
+                ex.getMessageKey(), null, ex.getMessage(), LocaleContextHolder.getLocale());
+        return response.contentType(MediaType.APPLICATION_JSON)
+                .body(errorResponses.fromMessage(status, localizedMessage));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -159,13 +138,13 @@ public class GlobalExceptionsHandler {
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<Response<Void>> handleDataIntegrity(DataIntegrityViolationException ex) {
         log.warn("Data integrity violation; constraint={}", constraintName(ex));
-        return buildResponseEntity(HttpStatus.CONFLICT, "Data conflicts with an existing record");
+        return buildResponseEntity(HttpStatus.CONFLICT, message("error.data.conflict"));
     }
 
     @ExceptionHandler(ConstraintViolationException.class)
     public ResponseEntity<Response<Void>> handleConstraintViolation(ConstraintViolationException ex) {
         log.warn("Database constraint violation; constraint={}", constraintName(ex));
-        return buildResponseEntity(HttpStatus.CONFLICT, "Data conflicts with an existing record");
+        return buildResponseEntity(HttpStatus.CONFLICT, message("error.data.conflict"));
     }
 
     private String constraintName(Throwable exception) {
@@ -189,32 +168,22 @@ public class GlobalExceptionsHandler {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .header("Retry-After", "1")
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Response.<Void>builder()
-                        .statusCode(HttpStatus.SERVICE_UNAVAILABLE.value())
-                        .message("Database temporarily unavailable. Please try again.")
-                        .build());
+                .body(errorResponses.fromKey(
+                        HttpStatus.SERVICE_UNAVAILABLE, "error.service.unavailable", LocaleContextHolder.getLocale()));
     }
 
-    @ExceptionHandler({TranslationAiException.class, TtsException.class})
-    public ResponseEntity<Response<Void>> handleExternalAiException(RuntimeException ex) {
-        return buildResponseEntity(HttpStatus.BAD_GATEWAY, ex.getMessage());
-    }
-
-    @ExceptionHandler(UnrecognizedTermException.class)
-    public ResponseEntity<Response<Void>> handleUnrecognizedTerm(UnrecognizedTermException ex) {
-        return buildResponseEntity(HttpStatus.UNPROCESSABLE_CONTENT, ex.getMessage());
-    }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<Response<Void>> handleUnreadableBody(HttpMessageNotReadableException ex) {
         log.warn("Unreadable request body: {}", ex.getMessage());
-        return buildResponseEntity(HttpStatus.BAD_REQUEST, "Malformed or invalid request body");
+        return buildResponseEntity(HttpStatus.BAD_REQUEST, message("error.request.body.invalid"));
     }
 
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public ResponseEntity<Response<Void>> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
         log.warn("Invalid value for parameter '{}': {}", ex.getName(), ex.getMessage());
-        return buildResponseEntity(HttpStatus.BAD_REQUEST, "Invalid value for parameter '" + ex.getName() + "'");
+        return buildResponseEntity(
+                HttpStatus.BAD_REQUEST, "error.parameter.invalid", new Object[]{ex.getName()});
     }
 
 }

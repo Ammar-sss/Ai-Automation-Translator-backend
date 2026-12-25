@@ -3,16 +3,19 @@ package com.just.AiAutomationTranslater.translatorservice.authuser.service.impl;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.LoginRequest;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.LoginResponse;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.RegisterRequest;
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.ResendVerificationRequest;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.security.PasswordPolicy;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.AuthService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.EmailVerificationService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.RefreshTokenService;
+import com.just.AiAutomationTranslater.translatorservice.common.EmailNormalizer;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
-import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
-import com.just.AiAutomationTranslater.translatorservice.role.repository.RoleRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.role.entity.Role;
+import com.just.AiAutomationTranslater.translatorservice.authuser.role.RoleNames;
+import com.just.AiAutomationTranslater.translatorservice.authuser.role.repository.RoleRepository;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import org.hibernate.exception.ConstraintViolationException;
@@ -31,7 +34,6 @@ import java.util.*;
 
 @Service
 @RequiredArgsConstructor
-@Transactional
 public class AuthServiceImpl implements AuthService {
 
     private static final int MAX_FAILED_ATTEMPTS = 5;
@@ -61,13 +63,11 @@ public class AuthServiceImpl implements AuthService {
         Instant now = Instant.now();
 
         String rawPassword = loginRequest.getPassword() != null ? loginRequest.getPassword() : "";
-        String normalizedEmail = loginRequest.getEmail() != null
-                ? loginRequest.getEmail().trim().toLowerCase(Locale.ROOT)
-                : null;
+        String normalizedEmail = EmailNormalizer.normalize(loginRequest.getEmail());
 
         User user = normalizedEmail == null
                 ? null
-                : userRepository.findByEmailIgnoreCase(normalizedEmail).orElse(null);
+                : userRepository.findByEmail(normalizedEmail).orElse(null);
 
         if (user == null) {
             passwordEncoder.matches(rawPassword, dummyPasswordHash); // equalize timing
@@ -150,9 +150,7 @@ public class AuthServiceImpl implements AuthService {
     }
 
     private void registerInTransaction(RegisterRequest registerRequest, String encodedPassword) {
-        String normalizedEmail = registerRequest.getEmail() != null
-                ? registerRequest.getEmail().trim().toLowerCase(Locale.ROOT)
-                : null;
+        String normalizedEmail = EmailNormalizer.normalize(registerRequest.getEmail());
 
         Optional<User> existing = userRepository.findByEmail(normalizedEmail);
         if (existing.isPresent()) {
@@ -162,17 +160,13 @@ public class AuthServiceImpl implements AuthService {
                 return;
             }
 
-            if (emailVerificationService.isDailyCapReached(user)) {
-                return;
-            }
-
-            // Until the address is verified, a duplicate registration must not replace credentials.
-            emailVerificationService.issueVerificationCode(user);
-
+            ResendVerificationRequest resendRequest = new ResendVerificationRequest();
+            resendRequest.setEmail(normalizedEmail);
+            emailVerificationService.resendVerification(resendRequest);
             return;
         }
 
-        Role role = roleRepository.findByRoleName("USER")
+        Role role = roleRepository.findByRoleName(RoleNames.USER)
                 .orElseThrow(() -> new NotFoundException(message("auth.default.role.not.found")));
 
         User newUser = User.builder()

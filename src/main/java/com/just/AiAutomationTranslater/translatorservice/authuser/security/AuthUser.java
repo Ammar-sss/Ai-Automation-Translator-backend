@@ -2,9 +2,11 @@ package com.just.AiAutomationTranslater.translatorservice.authuser.security;
 
 
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
-import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
+import com.just.AiAutomationTranslater.translatorservice.authuser.role.RoleNames;
+import com.just.AiAutomationTranslater.translatorservice.common.security.AuthUserId;
 import lombok.Builder;
 import lombok.Getter;
+import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -14,15 +16,20 @@ import java.util.Collection;
 
 @Getter
 @Builder
-public class AuthUser implements UserDetails {
+public class AuthUser implements UserDetails, AuthUserId {
 
     private final User user;
 
     @Override
-    public Collection<? extends GrantedAuthority> getAuthorities() {
+    public Long getUserId() {
+        return user.getId();
+    }
+
+    @Override
+    public @NonNull Collection<? extends GrantedAuthority> getAuthorities() {
         return user.getRoles().stream()
-                .map(Role::getRoleName)
-                .map(n -> n.startsWith("ROLE_") ? n : "ROLE_" + n)
+                .map(role -> RoleNames.authorityName(role.getRoleName()))
+                .distinct()
                 .map(SimpleGrantedAuthority::new)
                 .toList();
     }
@@ -33,7 +40,7 @@ public class AuthUser implements UserDetails {
     }
 
     @Override
-    public String getUsername() {
+    public @NonNull String getUsername() {
         return user.getEmail();
     }
 

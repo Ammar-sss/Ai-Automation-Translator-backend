@@ -1,7 +1,6 @@
 package com.just.AiAutomationTranslater.translatorservice.tts.ai;
 
 import com.just.AiAutomationTranslater.translatorservice.exceptions.TtsException;
-import com.just.AiAutomationTranslater.translatorservice.tts.dto.ElevenLabsPayload;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.MessageSource;
@@ -48,14 +47,10 @@ public class ElevenLabsClient implements TtsAiClient {
 
     @Override
     public byte[] synthesize(String text, String voiceId) {
-        ElevenLabsPayload payload = ElevenLabsPayload.builder()
-                .text(text)
-                .modelId(modelId)
-                .voiceSettings(ElevenLabsPayload.VoiceSettings.builder()
-                        .stability(0.5)
-                        .similarityBoost(0.75)
-                        .build())
-                .build();
+        ElevenLabsPayload payload = new ElevenLabsPayload(
+                text,
+                modelId,
+                new ElevenLabsPayload.VoiceSettings(0.5, 0.75));
 
         byte[] audio;
         try {

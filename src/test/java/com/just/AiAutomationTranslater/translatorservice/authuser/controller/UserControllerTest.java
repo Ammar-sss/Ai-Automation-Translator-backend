@@ -1,6 +1,7 @@
 package com.just.AiAutomationTranslater.translatorservice.authuser.controller;
 
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.UserDTO;
+import com.just.AiAutomationTranslater.translatorservice.authuser.service.PasswordManagementService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.UserService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,6 +26,9 @@ class UserControllerTest {
 
     @Mock
     private UserService userService;
+
+    @Mock
+    private PasswordManagementService passwordManagementService;
 
     @Spy
     private ResourceBundleMessageSource messageSource = messageSource();

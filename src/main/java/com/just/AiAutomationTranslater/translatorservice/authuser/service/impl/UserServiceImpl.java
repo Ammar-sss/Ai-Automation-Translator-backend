@@ -5,29 +5,29 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.dto.UserDTO;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
-import com.just.AiAutomationTranslater.translatorservice.authuser.security.AuthUser;
+import com.just.AiAutomationTranslater.translatorservice.authuser.role.entity.Role;
+import com.just.AiAutomationTranslater.translatorservice.authuser.role.RoleNames;
+import com.just.AiAutomationTranslater.translatorservice.authuser.role.repository.RoleRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.UserService;
+import com.just.AiAutomationTranslater.translatorservice.common.EmailNormalizer;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.ConflictException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
-import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
-import com.just.AiAutomationTranslater.translatorservice.role.repository.RoleRepository;
+import com.just.AiAutomationTranslater.translatorservice.security.CurrentUser;
 import lombok.RequiredArgsConstructor;
 import org.modelmapper.ModelMapper;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
-import org.springframework.context.MessageSource;
-import org.springframework.context.i18n.LocaleContextHolder;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 
 
@@ -42,23 +42,14 @@ public class UserServiceImpl implements UserService {
     private final RefreshTokenRepository refreshTokenRepository;
     private final RoleRepository roleRepository;
     private final MessageSource messageSource;
-
-    @Override
-    public User getCurrentUser() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-
-        if (auth == null || !auth.isAuthenticated()
-                || !(auth.getPrincipal() instanceof AuthUser authUser)) {
-            throw new UnauthorizedAccessException(message("user.authentication.required"));
-        }
-
-        return authUser.getUser();
-    }
+    private final PasswordEncoder passwordEncoder;
+    private final CurrentUser currentUser;
 
     @Override
     public UserDTO getProfile() {
-        User currentUser = getCurrentUser();
-        return modelMapper.map(currentUser, UserDTO.class);
+        User user = userRepository.findById(currentUser.getId())
+                .orElseThrow(() -> new NotFoundException(message("user.not.found")));
+        return modelMapper.map(user, UserDTO.class);
     }
 
     @Override
@@ -84,7 +75,7 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public UserDTO getUserByEmail(String email) {
-        User user = userRepository.findByEmail(normalize(email))
+        User user = userRepository.findByEmail(EmailNormalizer.normalize(email))
                 .orElseThrow(() -> new NotFoundException(message("user.not.found")));
 
         return modelMapper.map(user, UserDTO.class);
@@ -93,7 +84,7 @@ public class UserServiceImpl implements UserService {
     @Override
     @Transactional
     public UserDTO updateProfile(UpdateUserProfileRequest updateUserProfileRequest) {
-        Long userId = getCurrentUser().getId();
+        Long userId = currentUser.getId();
 
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new NotFoundException(message("user.not.found")));
@@ -115,7 +106,7 @@ public class UserServiceImpl implements UserService {
     @Override
     @Transactional
     public void deleteUserByEmail(String email) {
-        User user = userRepository.findByEmail(normalize(email))
+        User user = userRepository.findByEmail(EmailNormalizer.normalize(email))
                 .orElseThrow(() -> new NotFoundException(message("user.not.found")));
 
         deleteOtherAccount(user);
@@ -144,7 +135,7 @@ public class UserServiceImpl implements UserService {
     @Override
     @Transactional
     public void deActivateUserByEmail(String email) {
-        User user = userRepository.findByEmail(normalize(email))
+        User user = userRepository.findByEmail(EmailNormalizer.normalize(email))
                 .orElseThrow(() -> new NotFoundException(message("user.not.found")));
 
         deactivateAccount(user);
@@ -152,12 +143,60 @@ public class UserServiceImpl implements UserService {
 
     @Override
     @Transactional
-    public void deleteMyAccount() {
-        deleteAccount(getCurrentUser());
+    public void deleteMyAccount(String currentPassword) {
+        User user = userRepository.findById(currentUser.getId())
+                .orElseThrow(() -> new NotFoundException(message("user.not.found")));
+
+        if (!passwordEncoder.matches(currentPassword, user.getPassword())) {
+            throw new UnauthorizedAccessException(message("auth.invalid.credentials"));
+        }
+
+        deleteAccount(user);
+    }
+
+    @Override
+    @Transactional
+    public void assignRole(long userId, long roleId) {
+        Role role = roleRepository.findById(roleId)
+                .orElseThrow(() -> new NotFoundException(message("role.not.found")));
+        lockAdminRoleIfNecessary(role);
+
+        User user = userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new NotFoundException(message("user.not.found")));
+        if (hasRole(user, role)) {
+            return;
+        }
+
+        user.getRoles().add(role);
+        refreshTokenRepository.revokeAllByUserEmail(user.getEmail(), Instant.now());
+    }
+
+    @Override
+    @Transactional
+    public void removeRole(long userId, long roleId) {
+        Role role = roleRepository.findById(roleId)
+                .orElseThrow(() -> new NotFoundException(message("role.not.found")));
+        List<Role> adminRoles = isAdminRole(role) ? lockAdminRoles() : List.of();
+
+        User user = userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new NotFoundException(message("user.not.found")));
+        if (!hasRole(user, role)) {
+            return;
+        }
+
+        if (user.isEnabled() && isAdminRole(role)) {
+            List<Long> adminRoleIds = adminRoles.stream().map(Role::getId).toList();
+            if (userRepository.countEnabledUsersWithAnyRole(adminRoleIds) <= 1) {
+                throw new ConflictException(message("user.admin.last.role.remove"));
+            }
+        }
+
+        user.getRoles().removeIf(assignedRole -> Objects.equals(assignedRole.getId(), role.getId()));
+        refreshTokenRepository.revokeAllByUserEmail(user.getEmail(), Instant.now());
     }
 
     private void deactivateAccount(User user) {
-        if (Objects.equals(getCurrentUser().getId(), user.getId())) {
+        if (Objects.equals(currentUser.getId(), user.getId())) {
             throw new ConflictException(message("user.admin.cannot.deactivate.self"));
         }
 
@@ -169,7 +208,7 @@ public class UserServiceImpl implements UserService {
     }
 
     private void deleteOtherAccount(User user) {
-        if (Objects.equals(getCurrentUser().getId(), user.getId())) {
+        if (Objects.equals(currentUser.getId(), user.getId())) {
             throw new ConflictException(message("user.admin.cannot.delete.self"));
         }
 
@@ -187,11 +226,7 @@ public class UserServiceImpl implements UserService {
             return;
         }
 
-        List<Role> adminRoles = roleRepository.findAdminRolesForUpdate();
-        if (adminRoles.isEmpty()) {
-            throw new IllegalStateException("No administrator role is configured");
-        }
-
+        List<Role> adminRoles = lockAdminRoles();
         List<Long> adminRoleIds = adminRoles.stream().map(Role::getId).toList();
         if (userRepository.countEnabledUsersWithAnyRole(adminRoleIds) <= 1) {
             throw new ConflictException(message("user.admin.last.delete"));
@@ -203,11 +238,7 @@ public class UserServiceImpl implements UserService {
             return;
         }
 
-        List<Role> adminRoles = roleRepository.findAdminRolesForUpdate();
-        if (adminRoles.isEmpty()) {
-            throw new IllegalStateException("No administrator role is configured");
-        }
-
+        List<Role> adminRoles = lockAdminRoles();
         List<Long> adminRoleIds = adminRoles.stream().map(Role::getId).toList();
         if (userRepository.countEnabledUsersWithAnyRole(adminRoleIds) <= 1) {
             throw new ConflictException(message("user.admin.last.deactivate"));
@@ -220,14 +251,32 @@ public class UserServiceImpl implements UserService {
 
     private static boolean doesNotHaveAdminRole(User user) {
         return user.getRoles().stream()
-                .map(Role::getRoleName)
-                .noneMatch(roleName -> "ADMIN".equalsIgnoreCase(roleName)
-                        || "ROLE_ADMIN".equalsIgnoreCase(roleName));
+                .noneMatch(UserServiceImpl::isAdminRole);
     }
 
-    private static String normalize(String email) {
-        return email == null ? null : email.trim().toLowerCase(Locale.ROOT);
+    private List<Role> lockAdminRoles() {
+        List<Role> adminRoles = roleRepository.findRolesByNamesForUpdate(List.of(RoleNames.ADMIN));
+        if (adminRoles.isEmpty()) {
+            throw new IllegalStateException("No administrator role is configured");
+        }
+        return adminRoles;
     }
+
+    private void lockAdminRoleIfNecessary(Role role) {
+        if (isAdminRole(role)) {
+            lockAdminRoles();
+        }
+    }
+
+    private static boolean isAdminRole(Role role) {
+        return RoleNames.ADMIN.equals(RoleNames.canonicalize(role.getRoleName()));
+    }
+
+    private static boolean hasRole(User user, Role role) {
+        return user.getRoles().stream()
+                .anyMatch(assignedRole -> Objects.equals(assignedRole.getId(), role.getId()));
+    }
+
 
     private String message(String code) {
         return messageSource.getMessage(code, null, LocaleContextHolder.getLocale());
