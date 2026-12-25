@@ -152,14 +152,14 @@ The code-side protections are implemented and covered by tests. Staging k6 execu
 - **Observability:** no metrics, alerts, correlation IDs or structured logs.
 - **Keys and authentication:** one static JWT key with no rotation and no key ID. No MFA for admin. Old-style password rules with no breached-password check.
 - **Privacy:** no self-service deletion or export, and no retention policy. User text goes to Google and ElevenLabs, so a privacy notice and processor agreements are needed (not verifiable here).
-- **Supply chain:** GitHub Actions pinned by version tag, not commit hash. No image signing or SBOM. The `.trivyignore` exceptions expire on 2027-01-11, and the publish pipeline will start failing then unless the base image is fixed. Branch protection cannot be verified.
-- **Deploys:** images use the `latest` tag, and migrations run at startup on every instance. No documented rollback and no restore test.
+- **Supply chain:** No image signing or SBOM. The `.trivyignore` exceptions expire on 2027-01-11, and the publish pipeline will start failing then unless the base image is fixed. GitHub reports `main` as protected, but the required status-check list needs authenticated settings access to verify.
+- **Deploys:** the workflow requires Render settings, scans before publishing, deploys the commit-tagged image, and checks deploy status plus readiness. A manual rollback procedure is documented; database migrations still run at startup and require backward compatibility.
 
 ### For a larger engineering team
 - No OpenAPI contract. The Flutter client depends on an informal envelope.
 - Business code reads the web security context directly (`UserServiceImpl -> getCurrentUser`, used by `VocabularyServiceImpl`). This is a hidden link to the web layer.
-- PostgreSQL-specific behavior is not tested (the `findAdminRolesForUpdate` lock, the V5 partial index race). `FlywayPostgresCompatibilityTest` checks only the version (hard-coded `"8"`) and the schema.
-- No coverage tool (already in the baseline).
+- PostgreSQL-specific behavior is not fully tested (the `findAdminRolesForUpdate` lock, the V5 partial index race); the compatibility test checks migration/schema behavior but does not replace running the migrations against PostgreSQL.
+- JaCoCo now generates a report and enforces a 40% bundle line-coverage minimum during `verify`.
 
 ---
 
@@ -210,15 +210,16 @@ The code-side protections are implemented and covered by tests. Staging k6 execu
 - [ ] Add data export and retention policy; publish a privacy notice; review processor agreements.
 - [ ] Pin GitHub Actions by commit hash; add SBOM and image signing.
 - [ ] Re-check the `.trivyignore` exceptions before 2027-01-11.
-- [ ] Stop using the `latest` tag; document rollback; run migrations as a separate deploy step.
+- [x] Deploy the scanned commit-tagged image and document a Render rollback procedure.
+- [ ] Run migrations as a separate deploy step.
 - [ ] Add leader locking for scheduled jobs and the admin seeder.
 - [ ] Move to shared caching for translations and TTS.
 - [ ] Cache auth state in a way that works across replicas.
 - [ ] Publish an OpenAPI contract.
 - [ ] Remove the direct security-context read from business services.
 - [ ] Add PostgreSQL tests for the admin lock and V5 race.
-- [ ] Add a coverage tool with a threshold.
-- [ ] Verify branch protection and required checks in GitHub settings.
+- [x] Add JaCoCo coverage reporting and a 40% line-coverage threshold.
+- [ ] Verify which required checks `main` enforces in GitHub settings.
 
 ### Current item-by-item status
 

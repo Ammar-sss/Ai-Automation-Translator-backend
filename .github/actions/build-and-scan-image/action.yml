@@ -1,0 +1,77 @@
+name: Build and scan container image
+description: Build a local container image and fail on fixable critical or high vulnerabilities.
+inputs:
+  image-tags:
+    description: Newline-separated tags to apply to the local image.
+    required: true
+  image-ref:
+    description: Local image reference to scan.
+    required: true
+  image-labels:
+    description: Optional newline-separated OCI labels to apply to the image.
+    required: false
+    default: ''
+  build-args:
+    description: Optional newline-separated Docker build arguments.
+    required: false
+    default: ''
+  sarif-sha:
+    description: Commit SHA to associate with the SARIF report.
+    required: false
+    default: ''
+  sarif-ref:
+    description: Git ref to associate with the SARIF report.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+    - name: Build image (no push)
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+      with:
+        context: .
+        push: false
+        load: true
+        tags: ${{ inputs.image-tags }}
+        labels: ${{ inputs.image-labels }}
+        build-args: ${{ inputs.build-args }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+
+    - name: Scan image
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        image-ref: ${{ inputs.image-ref }}
+        format: table
+        exit-code: '1'
+        ignore-unfixed: true
+        severity: CRITICAL,HIGH
+        trivyignores: .trivyignore
+        timeout: 10m
+        cache: true
+
+    - name: Scan image (SARIF report)
+      if: always()
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        image-ref: ${{ inputs.image-ref }}
+        format: sarif
+        output: trivy.sarif
+        exit-code: '0'
+        ignore-unfixed: true
+        severity: CRITICAL,HIGH
+        limit-severities-for-sarif: 'true'
+        trivyignores: .trivyignore
+        timeout: 10m
+        cache: true
+
+    - name: Upload findings to the Security tab
+      if: always()
+      continue-on-error: true
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+      with:
+        sarif_file: trivy.sarif
+        sha: ${{ inputs.sarif-sha }}
+        ref: ${{ inputs.sarif-ref }}

@@ -19,12 +19,11 @@ jobs:
   publish:
     if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
-
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
@@ -38,63 +37,21 @@ jobs:
           images: ghcr.io/${{ github.repository }}
           tags: |
             type=raw,value=sha-${{ github.event.workflow_run.head_sha }}
-            type=raw,value=latest
-
-      # Build into the local daemon only: nothing reaches the registry until
-      # the scan below has passed.
-      - name: Build image (no push)
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          push: false
-          load: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            IMAGE_APT_CACHEBUST=${{ github.run_id }}-${{ github.run_attempt }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       - name: Pick the commit-tagged reference
         id: ref
         run: echo "tag=$(printf '%s\n' "${{ steps.meta.outputs.tags }}" | head -n1)" >> "$GITHUB_OUTPUT"
 
-      - name: Scan image
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      # The image stays local until the shared build-and-scan action succeeds.
+      - uses: ./.github/actions/build-and-scan-image
         with:
+          image-tags: ${{ steps.meta.outputs.tags }}
           image-ref: ${{ steps.ref.outputs.tag }}
-          format: table
-          exit-code: '1'
-          ignore-unfixed: true
-          severity: CRITICAL,HIGH
-          trivyignores: .trivyignore
-          timeout: 10m
-          cache: true
-
-      - name: Scan image (SARIF report)
-        if: always()
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ steps.ref.outputs.tag }}
-          format: sarif
-          output: trivy.sarif
-          exit-code: '0'
-          ignore-unfixed: true
-          severity: CRITICAL,HIGH
-          limit-severities-for-sarif: 'true'
-          trivyignores: .trivyignore
-          timeout: 10m
-          cache: true
-
-      # Best effort: needs a public repo or GitHub Advanced Security.
-      - name: Upload findings to the Security tab
-        if: always()
-        continue-on-error: true
-        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
-        with:
-          sarif_file: trivy.sarif
-          sha: ${{ github.event.workflow_run.head_sha }}
-          ref: refs/heads/main
+          image-labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            IMAGE_APT_CACHEBUST=${{ github.run_id }}-${{ github.run_attempt }}
+          sarif-sha: ${{ github.event.workflow_run.head_sha }}
+          sarif-ref: refs/heads/main
 
       - name: Skip if a newer commit exists on main
         id: fresh
@@ -107,15 +64,92 @@ jobs:
             echo "stale=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Push image
+      - name: Validate Render deployment configuration
         if: steps.fresh.outputs.stale != 'true'
-        run: printf '%s\n' "${{ steps.meta.outputs.tags }}" | xargs -n1 docker push
-        
-      - name: Trigger Production Deployment
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
+          RENDER_HEALTHCHECK_URL: ${{ vars.RENDER_HEALTHCHECK_URL }}
+        run: |
+          set -euo pipefail
+          for name in RENDER_API_KEY RENDER_SERVICE_ID RENDER_HEALTHCHECK_URL; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::$name must be configured before publishing a production image."
+              exit 1
+            fi
+          done
+
+      - name: Push and deploy scanned image to Render and verify readiness
         if: steps.fresh.outputs.stale != 'true'
         env:
           RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
+          RENDER_HEALTHCHECK_URL: ${{ vars.RENDER_HEALTHCHECK_URL }}
+          IMAGE_REF: ${{ steps.ref.outputs.tag }}
         run: |
-          if [ -n "$RENDER_DEPLOY_HOOK_URL" ]; then
-            curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"
+          set -euo pipefail
+          if [[ -z "$RENDER_DEPLOY_HOOK_URL" ]]; then
+            echo "::error::RENDER_DEPLOY_HOOK_URL must be configured to deploy the published image."
+            exit 1
           fi
+
+          docker push "$IMAGE_REF"
+
+          response=$(curl --fail-with-body --silent --show-error --get \
+            --data-urlencode "imgURL=$IMAGE_REF" \
+            "$RENDER_DEPLOY_HOOK_URL")
+          deploy_id=$(jq -r '.deploy.id // empty' <<< "$response")
+          if [[ -z "$deploy_id" ]]; then
+            echo "::error::Render queued this deploy without returning an ID (HTTP 202); wait for the active deploy and rerun."
+            exit 1
+          fi
+
+          deploy_status=''
+          for attempt in $(seq 1 90); do
+            deploy=$(curl --fail --silent --show-error \
+              --header "Authorization: Bearer $RENDER_API_KEY" \
+              "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys/$deploy_id")
+            deploy_status=$(jq -r '.status // empty' <<< "$deploy")
+            case "$deploy_status" in
+              live)
+                deployed_image=$(jq -r '.image.ref // empty' <<< "$deploy")
+                if [[ "$deployed_image" != "$IMAGE_REF" ]]; then
+                  echo "::error::Render completed a deploy of '$deployed_image', not the scanned image '$IMAGE_REF'."
+                  exit 1
+                fi
+                break
+                ;;
+              build_failed|update_failed|pre_deploy_failed|canceled|deactivated)
+                echo "::error::Render deployment $deploy_id ended with status '$deploy_status'."
+                exit 1
+                ;;
+              created|queued|build_in_progress|pre_deploy_in_progress|update_in_progress)
+                echo "Render deploy $deploy_id is $deploy_status (poll $attempt/90)."
+                ;;
+              *)
+                echo "::error::Unexpected Render deploy status '$deploy_status'."
+                exit 1
+                ;;
+            esac
+            sleep 10
+          done
+
+          if [[ "$deploy_status" != 'live' ]]; then
+            echo "::error::Render deploy $deploy_id did not become live within 15 minutes."
+            exit 1
+          fi
+
+          for attempt in $(seq 1 18); do
+            if http_status=$(curl --silent --show-error --location --output /dev/null \
+              --write-out '%{http_code}' --max-time 10 "$RENDER_HEALTHCHECK_URL") \
+              && [[ "$http_status" =~ ^2[0-9][0-9]$ ]]; then
+              echo "Render readiness check passed."
+              exit 0
+            fi
+            echo "Readiness probe failed (attempt $attempt/18); retrying."
+            sleep 10
+          done
+
+          echo "::error::Render reported the deploy live, but the readiness URL did not return HTTP 2xx."
+          exit 1

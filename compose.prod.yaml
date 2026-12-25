@@ -26,7 +26,7 @@ services:
     restart: unless-stopped
 
   app:
-    image: ghcr.io/ammar-sss/ai-automation-translater-backend:latest
+    image: "ghcr.io/ammar-sss/ai-automation-translater-backend:${APP_IMAGE_TAG:?Set APP_IMAGE_TAG to a published sha-<full-commit-sha> tag}"
     pull_policy: always
     ports:
       - "127.0.0.1:8080:8080"

@@ -182,7 +182,7 @@ class ApiLifecycleIntegrationTest {
                         .accept(MediaType.valueOf("audio/mpeg"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"text":" hello ","language":"ENGLISH"}
+                                {"text":" Hello ","language":"ENGLISH"}
                                 """))
                 .andReturn();
         assertThat(firstSpeech.getResponse().getStatus()).isEqualTo(200);
