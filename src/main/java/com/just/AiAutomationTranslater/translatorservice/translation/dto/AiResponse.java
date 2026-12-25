@@ -5,7 +5,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-import java.util.Set;
+import java.util.List;
 
 @Data
 @Builder
@@ -15,6 +15,6 @@ public class AiResponse {
 
     private String termWord;
     private String exampleSentence;
-    private Set<String> termDefinitions;
+    private List<String> termDefinitions;
     private String exampleDefinition;
 }

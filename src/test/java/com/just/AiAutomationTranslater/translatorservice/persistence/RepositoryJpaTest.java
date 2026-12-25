@@ -4,7 +4,7 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.RefreshToken;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
-import com.just.AiAutomationTranslater.translatorservice.enums.Language;
+import com.just.AiAutomationTranslater.translatorservice.common.language.Language;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.Term;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.repository.TermRepository;
 import jakarta.persistence.EntityManager;
@@ -98,13 +98,12 @@ class RepositoryJpaTest {
     }
 
     @Test
-    @DisplayName("Term uniqueness constraint rejects duplicate vocabulary rows")
-    void termUniqueConstraintRejectsDuplicateRows() {
-        User owner = saveUser("unique-owner");
-        termRepository.saveAndFlush(term("same-term", owner));
+    @DisplayName("Vocabulary repository can lock an owner without loading the user entity")
+    void vocabularyOwnerLockReturnsOnlyTheOwnerId() {
+        User owner = saveUser("lock-owner");
 
-        assertThatThrownBy(() -> termRepository.saveAndFlush(term("same-term", owner)))
-                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertThat(termRepository.lockUserForTermWrite(owner.getId())).contains(owner.getId());
+        assertThat(termRepository.lockUserForTermWrite(Long.MAX_VALUE)).isEmpty();
     }
 
     @Test
@@ -157,7 +156,7 @@ class RepositoryJpaTest {
                 .termWord(word)
                 .sourceLanguage(Language.ENGLISH)
                 .targetLanguage(Language.FRENCH)
-                .user(owner)
+                .userId(owner.getId())
                 .build();
     }
 }

@@ -17,8 +17,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.IContext;
 
-import java.util.Properties;
+import java.time.Instant;
 import java.util.Locale;
+import java.util.Properties;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -48,7 +49,6 @@ class EmailServiceTest {
         messageSource.setDefaultEncoding("UTF-8");
         emailService = new EmailService(mailSender, templateEngine, messageSource);
         ReflectionTestUtils.setField(emailService, "fromAddress", "no-reply@example.com");
-        ReflectionTestUtils.setField(emailService, "expirationMinutes", 5L);
     }
 
     @Test
@@ -58,7 +58,8 @@ class EmailServiceTest {
         given(mailSender.createMimeMessage()).willReturn(message);
         given(templateEngine.process(eq("email/verify-email"), any(IContext.class))).willReturn(htmlContent);
 
-        emailService.sendVerificationEmail("user@example.com", "test-user", "123456", Locale.ENGLISH);
+        Instant expiresAt = Instant.now().plusSeconds(300);
+        emailService.sendVerificationEmail("user@example.com", "test-user", "123456", Locale.ENGLISH, expiresAt);
 
         ArgumentCaptor<IContext> contextCaptor = ArgumentCaptor.forClass(IContext.class);
         verify(templateEngine).process(eq("email/verify-email"), contextCaptor.capture());
@@ -82,7 +83,7 @@ class EmailServiceTest {
         given(templateEngine.process(eq("email/verify-email"), any(IContext.class))).willReturn("<p>Code</p>");
 
         emailService.sendVerificationEmail("user@example.com", "test-user", "123456",
-                Locale.forLanguageTag("ar"));
+                Locale.forLanguageTag("ar"), Instant.now().plusSeconds(300));
 
         ArgumentCaptor<IContext> contextCaptor = ArgumentCaptor.forClass(IContext.class);
         verify(templateEngine).process(eq("email/verify-email"), contextCaptor.capture());
@@ -99,7 +100,7 @@ class EmailServiceTest {
                 .when(message).setFrom(any(Address.class));
 
         assertThatThrownBy(() -> emailService.sendVerificationEmail(
-                "user@example.com", "test-user", "123456", Locale.ENGLISH))
+                "user@example.com", "test-user", "123456", Locale.ENGLISH, Instant.now().plusSeconds(300)))
                 .isInstanceOf(MailPreparationException.class)
                 .hasMessage("Could not build verification email");
 

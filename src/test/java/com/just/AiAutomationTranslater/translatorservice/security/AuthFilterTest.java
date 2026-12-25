@@ -1,6 +1,8 @@
 package com.just.AiAutomationTranslater.translatorservice.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.just.AiAutomationTranslater.translatorservice.common.web.ApiErrorResponseFactory;
+import com.just.AiAutomationTranslater.translatorservice.common.web.ApiPaths;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.MalformedJwtException;
 import jakarta.servlet.FilterChain;
@@ -8,6 +10,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -32,7 +35,14 @@ class AuthFilterTest {
     private final UserDetailsService userDetailsService = mock(UserDetailsService.class);
     private final CustomAuthenticationEntryPoint entryPoint = mock(CustomAuthenticationEntryPoint.class);
     private final AuthFilter authFilter = new AuthFilter(
-            jwtService, userDetailsService, entryPoint, new ObjectMapper());
+            jwtService, userDetailsService, entryPoint, errorResponses());
+
+    private static ApiErrorResponseFactory errorResponses() {
+        ResourceBundleMessageSource messages = new ResourceBundleMessageSource();
+        messages.setBasename("languages.messages");
+        messages.setDefaultEncoding("UTF-8");
+        return new ApiErrorResponseFactory(new ObjectMapper(), messages);
+    }
 
     @BeforeEach
     void setUp() {
@@ -125,7 +135,7 @@ class AuthFilterTest {
     void doFilterInternal_skipsAuthenticationForPublicPostPaths() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setMethod("POST");
-        request.setServletPath("/api/v1/auth/login");
+        request.setServletPath(ApiPaths.Auth.LOGIN);
         request.addHeader("Authorization", "Bearer malformed-token");
         MockHttpServletResponse response = new MockHttpServletResponse();
         FilterChain filterChain = mock(FilterChain.class);

@@ -33,8 +33,10 @@ public class JwtService {
         this.secretKey = Keys.hmacShaKeyFor(Decoders.BASE64.decode(base64Secret));
         this.accessTokenTtlMs = accessTtlMinutes * 60_000;
         this.refreshTokenTtlMs = refreshTtlMinutes * 60_000;
-        this.accessTokenParser = Jwts.parser().verifyWith(secretKey).requireIssuer(ISSUER).build();
-        this.refreshTokenParser = Jwts.parser().verifyWith(secretKey).requireIssuer(REFRESH_TOKEN_ISSUER).build();
+        this.accessTokenParser = Jwts.parser().zip().clear().and()
+                .verifyWith(secretKey).requireIssuer(ISSUER).build();
+        this.refreshTokenParser = Jwts.parser().zip().clear().and()
+                .verifyWith(secretKey).requireIssuer(REFRESH_TOKEN_ISSUER).build();
     }
 
     /** Creates a signed access token that expires after the configured time. */

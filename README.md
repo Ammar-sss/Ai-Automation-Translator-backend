@@ -159,7 +159,9 @@ Run the Maven verification lifecycle from the repository root:
 .\mvnw.cmd verify
 ```
 
-On macOS or Linux, use `./mvnw verify`. GitHub Actions runs verification with Java 25 and PostgreSQL 17 and Redis services. The repository also contains Qodana and container image scanning workflows.
+Verification generates a JaCoCo report at `target/site/jacoco` and fails if bundle line coverage is below 40%.
+
+On macOS or Linux, use `./mvnw verify`. GitHub Actions runs verification with Java 25 and PostgreSQL 17 and Redis services. The repository also contains Qodana and container image scanning workflows. GitHub currently reports `main` as protected, but the required-check list is not exposed by the unauthenticated branch API. Verify that `CI / build` and `Image vulnerability scan / scan` are required (and optionally `Qodana / qodana` after confirming its token is configured) in GitHub **Settings → Rules → Rulesets** (or **Branches**) and on a pull request's checks page. Workflow YAML cannot set those repository rules.
 
 ## Load testing
 
@@ -167,13 +169,29 @@ On macOS or Linux, use `./mvnw verify`. GitHub Actions runs verification with Ja
 
 ## Deployment
 
-The repository includes `Dockerfile`, `compose.prod.yaml`, and GitHub Actions workflows for CI, publishing, and image scanning. The production Compose file is a single-host starting point; it expects a `.env` file and pulls the published application image. Configure the database, Redis, JWT and verification secrets, administrator credentials, trusted CORS origins, and mail/provider settings before starting it. Keep `.env` out of source control and use your deployment platform's secret manager where available.
+The repository includes `Dockerfile`, `compose.prod.yaml`, and GitHub Actions workflows for CI, publishing, and image scanning. The production Compose file is a single-host starting point; it expects a `.env` file and pulls the published application image. Configure the database, Redis, JWT and verification secrets, administrator credentials, trusted CORS origins, and mail/provider settings before starting it. Keep `.env` out of source control and use your deployment platform's secret manager where available. Production Compose requires `APP_IMAGE_TAG` to select a published image tag; use the full `sha-<commit-sha>` tag from a successful publish, rather than mutable `latest`.
 
 ```powershell
+$env:APP_IMAGE_TAG = "sha-$(git rev-parse HEAD)"
 docker compose -f compose.prod.yaml pull
 docker compose -f compose.prod.yaml up -d
 docker compose -f compose.prod.yaml ps
 Invoke-RestMethod -Uri 'http://localhost:8080/actuator/health/readiness'
 ```
 
-The Compose file currently uses the mutable `latest` image tag; pin it to a reviewed release before deployment. It publishes the API on host port `8080`, so put it behind a TLS-terminating reverse proxy or restrict access with your network controls. PostgreSQL and Redis are not published to host ports. The named database and Redis volumes persist across `docker compose down`; adding `-v` deletes them. Review and adapt the Compose configuration for your platform, and do not assume local load-test results represent cloud capacity.
+The `APP_IMAGE_TAG` command above is appropriate only when the current commit has been successfully published; otherwise set it to the full SHA tag of another reviewed, published commit. The Compose file publishes the API on host port `8080`, so put it behind a TLS-terminating reverse proxy or restrict access with your network controls. PostgreSQL and Redis are not published to host ports. The named database and Redis volumes persist across `docker compose down`; adding `-v` deletes them. Review and adapt the Compose configuration for your platform, and do not assume local load-test results represent cloud capacity.
+
+### Render image deployment and rollback
+
+The publish workflow builds and scans the image locally, pushes it only after the scan passes, then asks Render to deploy `ghcr.io/ammar-sss/ai-automation-translater-backend:sha-<full-commit-sha>`. Configure the Render service as **Existing Image** (not a service built from this Git repository), using the same GHCR repository as its image URL; configure registry credentials in Render if the GHCR package is private. The deploy hook's `imgURL` override must refer to that same repository. The workflow waits for Render's deploy status, confirms Render reports the requested image reference, and polls the readiness URL.
+
+Configure these GitHub Actions values for the publish workflow:
+
+| Kind | Name | Value |
+|---|---|---|
+| Secret | `RENDER_DEPLOY_HOOK_URL` | The service's Render deploy hook URL. |
+| Secret | `RENDER_API_KEY` | A Render API key that can read the service's deploy status. |
+| Variable | `RENDER_SERVICE_ID` | The Render service ID used to query deploy status. |
+| Variable | `RENDER_HEALTHCHECK_URL` | The public URL ending in `/actuator/health/readiness`. |
+
+If any Render secret or variable is missing, the publish job fails before pushing the image. For rollback, open the service's **Deploys** page in Render, choose the last known-good successful deployment, and select **Rollback**; then confirm the readiness URL returns HTTP 2xx. Keep the corresponding `sha-<commit>` image available in GHCR and do not reuse that tag for a different build. A rollback does not reverse database migrations, so schema changes must remain compatible with the previous application version until rollback is no longer needed.

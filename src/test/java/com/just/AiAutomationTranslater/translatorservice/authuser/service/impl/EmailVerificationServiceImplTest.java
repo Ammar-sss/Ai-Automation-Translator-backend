@@ -7,20 +7,23 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.entity.Verific
 import com.just.AiAutomationTranslater.translatorservice.authuser.event.VerificationEmailEvent;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.VerificationTokenRepository;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.BadRequestException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
-import com.just.AiAutomationTranslater.translatorservice.security.VerificationCodeHasher;
+import com.just.AiAutomationTranslater.translatorservice.authuser.security.VerificationCodeHasher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.context.support.ResourceBundleMessageSource;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Instant;
@@ -34,10 +37,15 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.matches;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 @ExtendWith(MockitoExtension.class)
 class EmailVerificationServiceImplTest {
+
+    private static final String VICTIM_PASSWORD = "VictimChosen123!";
 
     @Mock
     private UserRepository userRepository;
@@ -50,6 +58,9 @@ class EmailVerificationServiceImplTest {
 
     @Mock
     private VerificationCodeHasher verificationCodeHasher;
+
+    @Mock
+    private PasswordEncoder passwordEncoder;
 
     @Spy
     private ResourceBundleMessageSource messageSource = messageSource();
@@ -70,6 +81,7 @@ class EmailVerificationServiceImplTest {
         ReflectionTestUtils.setField(emailVerificationService, "codeExpirationMinutes", 3L);
         ReflectionTestUtils.setField(emailVerificationService, "maxVerificationAttempts", 5);
         ReflectionTestUtils.setField(emailVerificationService, "maxCodesPerDay", 10);
+        lenient().when(passwordEncoder.encode(VICTIM_PASSWORD)).thenReturn("victim-encoded-password");
     }
 
     @AfterEach
@@ -96,9 +108,12 @@ class EmailVerificationServiceImplTest {
         emailVerificationService.verifyEmail(verificationRequest(" USER@EXAMPLE.COM ", "123456"));
 
         assertThat(user.isEmailVerified()).isTrue();
+        assertThat(user.getPassword()).isEqualTo("victim-encoded-password");
         verify(verificationTokenRepository).incrementAttempts(12L, 5);
-        verify(verificationTokenRepository).markUsed(eq(12L), any(Instant.class));
-        verify(userRepository).save(user);
+        InOrder order = inOrder(verificationTokenRepository, passwordEncoder, userRepository);
+        order.verify(verificationTokenRepository).markUsed(eq(12L), any(Instant.class));
+        order.verify(passwordEncoder).encode(VICTIM_PASSWORD);
+        order.verify(userRepository).save(user);
     }
 
     @Test
@@ -120,8 +135,21 @@ class EmailVerificationServiceImplTest {
                 verificationRequest("user@example.com", "654321")))
                 .isInstanceOf(UnauthorizedAccessException.class);
 
+        assertThat(user.getPassword()).isEqualTo("attacker-encoded-password");
         verify(verificationTokenRepository, never()).markUsed(eq(12L), any(Instant.class));
+        verify(passwordEncoder, never()).encode(any());
         verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    void verifyEmail_whenPasswordDoesNotMeetPolicy_rejectsBeforeLookingUpUser() {
+        VerifyEmailRequest request = verificationRequest("user@example.com", "123456");
+        request.setPassword("short");
+
+        assertThatThrownBy(() -> emailVerificationService.verifyEmail(request))
+                .isInstanceOf(BadRequestException.class);
+
+        verifyNoInteractions(userRepository, verificationTokenRepository, passwordEncoder);
     }
 
     @Test
@@ -223,6 +251,7 @@ class EmailVerificationServiceImplTest {
                 .id(7L)
                 .email("user@example.com")
                 .username("test-user")
+                .password("attacker-encoded-password")
                 .build();
     }
 
@@ -230,6 +259,7 @@ class EmailVerificationServiceImplTest {
         VerifyEmailRequest request = new VerifyEmailRequest();
         request.setEmail(email);
         request.setCode(code);
+        request.setPassword(VICTIM_PASSWORD);
         return request;
     }
 

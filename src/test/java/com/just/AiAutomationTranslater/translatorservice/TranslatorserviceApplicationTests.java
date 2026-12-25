@@ -4,11 +4,11 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.entity.Refresh
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
-import com.just.AiAutomationTranslater.translatorservice.enums.Language;
-import com.just.AiAutomationTranslater.translatorservice.security.RedisRateLimiter;
+import com.just.AiAutomationTranslater.translatorservice.common.language.Language;
+import com.just.AiAutomationTranslater.translatorservice.security.ratelimit.RedisRateLimiter;
 import com.just.AiAutomationTranslater.translatorservice.tts.ai.TtsAiClient;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.Example;
-import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.ExampleDefinition;
+import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.ExampleTranslation;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.Term;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.TermDefinition;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.repository.TermRepository;
@@ -160,20 +160,20 @@ class TranslatorserviceApplicationTests {
 				.termWord("performance-test")
 				.sourceLanguage(Language.ENGLISH)
 				.targetLanguage(Language.FRENCH)
-				.user(user)
+				.userId(user.getId())
 				.build();
 		term.addTermDefinition(TermDefinition.builder().wordDefinition("definition").build());
 		term.addTermExample(Example.builder().exampleSentence("example").build());
-		term.addExampleDefinition(ExampleDefinition.builder().exampleDefinition("example definition").build());
+		term.addExampleTranslation(ExampleTranslation.builder().exampleTranslation("example translation").build());
 		Term saved = termRepository.saveAndFlush(term);
 
 		Term loaded = termRepository.findByIdAndUserId(saved.getId(), user.getId()).orElseThrow();
 		assertThat(Hibernate.isInitialized(loaded.getTermDefinitions())).isTrue();
 		assertThat(Hibernate.isInitialized(loaded.getTermExamples())).isTrue();
-		assertThat(Hibernate.isInitialized(loaded.getExampleDefinitions())).isTrue();
+		assertThat(Hibernate.isInitialized(loaded.getExampleTranslations())).isTrue();
 		assertThat(loaded.getTermDefinitions()).hasSize(1);
 		assertThat(loaded.getTermExamples()).hasSize(1);
-		assertThat(loaded.getExampleDefinitions()).hasSize(1);
+		assertThat(loaded.getExampleTranslations()).hasSize(1);
 
 		assertThat(termRepository.deleteOwned(saved.getId(), user.getId())).isEqualTo(1);
 		assertThat(jdbcTemplate.queryForObject(
@@ -183,7 +183,7 @@ class TranslatorserviceApplicationTests {
 				"SELECT COUNT(*) FROM examples WHERE term_id = ?", Integer.class, saved.getId()))
 				.isZero();
 		assertThat(jdbcTemplate.queryForObject(
-				"SELECT COUNT(*) FROM example_definitions WHERE term_id = ?", Integer.class, saved.getId()))
+				"SELECT COUNT(*) FROM example_translations WHERE term_id = ?", Integer.class, saved.getId()))
 				.isZero();
 	}
 
@@ -198,8 +198,7 @@ class TranslatorserviceApplicationTests {
 			if (!start.await(5, TimeUnit.SECONDS)) {
 				throw new IllegalStateException("Timed out waiting to start token rotation");
 			}
-			Integer updated = new TransactionTemplate(transactionManager)
-					.execute(status -> refreshTokenRepository.revokeIfActive(token, Instant.now(), replacement));
+			Integer updated = new TransactionTemplate(transactionManager).execute(_ -> refreshTokenRepository.revokeIfActive(token, Instant.now(), replacement));
 			return Objects.requireNonNull(updated);
 		});
 	}

@@ -2,14 +2,18 @@ package com.just.AiAutomationTranslater.translatorservice.authuser.controller;
 
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.LoginRequest;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.LoginResponse;
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.PasswordResetConfirmationRequest;
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.PasswordResetRequest;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.RefreshTokenRequest;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.RegisterRequest;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.ResendVerificationRequest;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.VerifyEmailRequest;
-import com.just.AiAutomationTranslater.translatorservice.res.Response;
+import com.just.AiAutomationTranslater.translatorservice.common.web.Response;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.EmailVerificationService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.RefreshTokenService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.AuthService;
+import com.just.AiAutomationTranslater.translatorservice.authuser.service.PasswordManagementService;
+import com.just.AiAutomationTranslater.translatorservice.common.web.ApiPaths;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.MessageSource;
@@ -18,22 +22,23 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@RequestMapping("/api/v1/auth")
+@RequestMapping(ApiPaths.Auth.BASE)
 @RequiredArgsConstructor
 public class AuthController {
 
     private final AuthService authService;
     private final EmailVerificationService emailVerificationService;
     private final RefreshTokenService refreshTokenService;
+    private final PasswordManagementService passwordManagementService;
     private final MessageSource messageSource;
 
-    @PostMapping("/login")
+    @PostMapping(ApiPaths.Auth.LOGIN_PATH)
     public ResponseEntity<Response<LoginResponse>> login(@Valid @RequestBody LoginRequest loginRequest) {
         LoginResponse response = authService.login(loginRequest);
         return ResponseEntity.ok(Response.ok(response, message("auth.login.success")));
     }
 
-    @PostMapping("/register")
+    @PostMapping(ApiPaths.Auth.REGISTER_PATH)
     public ResponseEntity<Response<Void>> register(@Valid @RequestBody RegisterRequest registerRequest) {
         authService.register(registerRequest);
         return ResponseEntity.accepted().body(Response.message(
@@ -41,29 +46,42 @@ public class AuthController {
                 message("auth.register.accepted")));
     }
 
-    @PostMapping("/refresh")
+    @PostMapping(ApiPaths.Auth.REFRESH_PATH)
     public ResponseEntity<Response<LoginResponse>> refreshToken(@Valid @RequestBody RefreshTokenRequest request) {
         LoginResponse response = refreshTokenService.refreshToken(request.getRefreshToken());
         return ResponseEntity.ok(Response.ok(response, message("auth.token.refreshed")));
     }
 
-    @PostMapping("/logout")
+    @PostMapping(ApiPaths.Auth.LOGOUT_PATH)
     public ResponseEntity<Response<Void>> logout(@Valid @RequestBody RefreshTokenRequest request) {
         refreshTokenService.logout(request.getRefreshToken());
         return ResponseEntity.ok(Response.message(200, message("auth.logout.success")));
     }
 
-    @PostMapping("/verify-email")
+    @PostMapping(ApiPaths.Auth.VERIFY_EMAIL_PATH)
     public ResponseEntity<Response<Void>> verifyEmail(@Valid @RequestBody VerifyEmailRequest request) {
         emailVerificationService.verifyEmail(request);
         return ResponseEntity.ok(Response.message(200, message("auth.email.verified")));
     }
 
-    @PostMapping("/resend-verification")
+    @PostMapping(ApiPaths.Auth.RESEND_VERIFICATION_PATH)
     public ResponseEntity<Response<Void>> resendVerification(@Valid @RequestBody ResendVerificationRequest request) {
         emailVerificationService.resendVerification(request);
         return ResponseEntity.ok(Response.message(200,
                 message("auth.verification.resent")));
+    }
+
+    @PostMapping(ApiPaths.Auth.PASSWORD_FORGOT_PATH)
+    public ResponseEntity<Response<Void>> requestPasswordReset(@Valid @RequestBody PasswordResetRequest request) {
+        passwordManagementService.requestPasswordReset(request.getEmail());
+        return ResponseEntity.accepted().body(Response.message(202, message("auth.password.reset.requested")));
+    }
+
+    @PostMapping(ApiPaths.Auth.PASSWORD_RESET_PATH)
+    public ResponseEntity<Response<Void>> resetPassword(
+            @Valid @RequestBody PasswordResetConfirmationRequest request) {
+        passwordManagementService.resetPassword(request.getEmail(), request.getCode(), request.getNewPassword());
+        return ResponseEntity.ok(Response.message(200, message("auth.password.reset")));
     }
 
     private String message(String code) {

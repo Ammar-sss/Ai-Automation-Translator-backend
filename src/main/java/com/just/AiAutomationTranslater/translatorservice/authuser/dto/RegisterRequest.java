@@ -13,11 +13,12 @@ public class RegisterRequest {
 
     @NotBlank(message = "User name must not be blank")
     @Size(max = 50, message = "User name must be at most 50 characters")
-    @Pattern(regexp = "^[^\\x00]*$", message = "User name must not contain null characters")
+    @Pattern(regexp="^[\\p{L}\\p{M}\\p{N} _'-]+$")
     private String username;
 
     @NotBlank(message = "Email must not be blank")
     @Email(message = "invalid email format")
+    @Size(max = 254)
     private String email;
 
     @NotBlank(message = "Password must not be blank")

@@ -1,5 +1,9 @@
 package com.just.AiAutomationTranslater.translatorservice.security;
 
+import com.just.AiAutomationTranslater.translatorservice.common.web.ApiPaths;
+import com.just.AiAutomationTranslater.translatorservice.security.ratelimit.ConcurrencyBulkheadFilter;
+import com.just.AiAutomationTranslater.translatorservice.security.ratelimit.RateLimitFilter;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
@@ -31,16 +35,6 @@ public class SecurityConfig {
     private final CustomAccessDenialHandler customAccessDenialHandler;
     private final CustomAuthenticationEntryPoint customAuthenticationEntryPoint;
 
-    public static final String[] PUBLIC_POST_PATHS = {
-            "/api/v1/auth/login",
-            "/api/v1/auth/register",
-            "/api/v1/auth/refresh",
-            "/api/v1/auth/logout",
-            "/api/v1/auth/verify-email",
-            "/api/v1/auth/resend-verification"
-    };
-
-
     @Bean
     public SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http) {
         http
@@ -48,9 +42,10 @@ public class SecurityConfig {
                 .cors(Customizer.withDefaults())
                 .exceptionHandling(exception -> exception.authenticationEntryPoint(customAuthenticationEntryPoint).accessDeniedHandler(customAccessDenialHandler))
                 .authorizeHttpRequests(req -> req
-                        .requestMatchers(HttpMethod.POST, PUBLIC_POST_PATHS).permitAll()
-                        .requestMatchers(HttpMethod.GET, "/actuator/health/**").permitAll()
-                        .requestMatchers("/error").permitAll()
+                        .requestMatchers(HttpMethod.POST,
+                                ApiPaths.Auth.PUBLIC_POST_PATHS.toArray(String[]::new)).permitAll()
+                        .requestMatchers(HttpMethod.GET, ApiPaths.ACTUATOR_HEALTH_PATTERN).permitAll()
+                        .requestMatchers(ApiPaths.ERROR).permitAll()
                         .anyRequest().authenticated())
                 .sessionManagement(msg -> msg.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .headers(headers -> headers

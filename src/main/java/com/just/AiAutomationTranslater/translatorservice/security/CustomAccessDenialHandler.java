@@ -1,10 +1,8 @@
 package com.just.AiAutomationTranslater.translatorservice.security;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.just.AiAutomationTranslater.translatorservice.res.Response;
+import com.just.AiAutomationTranslater.translatorservice.common.web.ApiErrorResponseFactory;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.NonNull;
 import org.springframework.stereotype.Component;
 import org.springframework.http.HttpStatus;
@@ -14,20 +12,17 @@ import org.springframework.security.web.access.AccessDeniedHandler;
 import java.io.IOException;
 
 @Component
-@RequiredArgsConstructor
 public class CustomAccessDenialHandler implements AccessDeniedHandler {
 
-    private final ObjectMapper objectMapper;
+    private final ApiErrorResponseFactory errorResponses;
+
+    public CustomAccessDenialHandler(ApiErrorResponseFactory errorResponses) {
+        this.errorResponses = errorResponses;
+    }
 
     @Override
     public void handle(@NonNull HttpServletRequest request, HttpServletResponse response, AccessDeniedException accessDeniedException) throws IOException {
-        Response<?> errorResponse = Response.builder()
-                .statusCode(HttpStatus.FORBIDDEN.value())
-                .message(accessDeniedException.getMessage())
-                .build();
-
-        response.setStatus(HttpStatus.FORBIDDEN.value());
-        response.setContentType("application/json");
-        response.getWriter().write(objectMapper.writeValueAsString(errorResponse));
+        errorResponses.write(
+                response, HttpStatus.FORBIDDEN, "error.access.denied", request.getLocale());
     }
 }

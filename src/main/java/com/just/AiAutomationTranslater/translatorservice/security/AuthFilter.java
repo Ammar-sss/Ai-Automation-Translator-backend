@@ -1,8 +1,8 @@
 package com.just.AiAutomationTranslater.translatorservice.security;
 
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.just.AiAutomationTranslater.translatorservice.res.Response;
+import com.just.AiAutomationTranslater.translatorservice.common.web.ApiErrorResponseFactory;
+import com.just.AiAutomationTranslater.translatorservice.common.web.ApiPaths;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
@@ -27,7 +27,6 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.Arrays;
 
 @Component
 @RequiredArgsConstructor
@@ -37,7 +36,7 @@ public class AuthFilter extends OncePerRequestFilter {
     private final JwtService jwtService;
     private final UserDetailsService usersServiceDetails;
     private final CustomAuthenticationEntryPoint customAuthenticationEntryPoint;
-    private final ObjectMapper objectMapper;
+    private final ApiErrorResponseFactory errorResponses;
 
     @Override
     protected void doFilterInternal(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull FilterChain filterChain) throws ServletException, IOException {
@@ -70,7 +69,9 @@ public class AuthFilter extends OncePerRequestFilter {
             } catch (DataAccessException ex) {
                 log.error("Database unavailable while authenticating request", ex);
                 SecurityContextHolder.clearContext();
-                writeServiceUnavailable(response);
+                response.setHeader("Retry-After", "5");
+                errorResponses.write(
+                        response, HttpStatus.SERVICE_UNAVAILABLE, "error.service.unavailable", request.getLocale());
                 return;
             }
         }
@@ -82,7 +83,7 @@ public class AuthFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         return "POST".equals(request.getMethod())
-                && Arrays.asList(SecurityConfig.PUBLIC_POST_PATHS).contains(request.getServletPath());
+                && ApiPaths.Auth.PUBLIC_POST_PATHS.contains(request.getServletPath());
     }
 
     private String getTokenFromRequest(HttpServletRequest request) {
@@ -91,17 +92,5 @@ public class AuthFilter extends OncePerRequestFilter {
             return tokenWithBearer.substring(7);
         }
         return null;
-    }
-
-    private void writeServiceUnavailable(HttpServletResponse response) throws IOException {
-        Response<Void> body = Response.<Void>builder()
-                .statusCode(HttpStatus.SERVICE_UNAVAILABLE.value())
-                .message("Service temporarily unavailable. Please retry.")
-                .build();
-
-        response.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
-        response.setHeader("Retry-After", "5");
-        response.setContentType("application/json");
-        response.getWriter().write(objectMapper.writeValueAsString(body));
     }
 }

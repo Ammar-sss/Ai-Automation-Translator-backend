@@ -79,7 +79,7 @@ All scripts are single `EVALSHA` calls on one shared, multiplexed Lettuce connec
 
 - Hikari remains at `maximum-pool-size=5`, `minimum-idle=0`, and `connection-timeout=5000`; PgJDBC connect/socket timeouts are 5/10 seconds. These were deliberately bounded in R-01. Do not copy the initial proposal to raise the pool to 10 until Neon limits, Render replicas, and measured connection hold times are known.
 - Lettuce connect/command timeouts remain 1 second and disconnected commands are rejected (R-13).
-- `ConcurrencyBulkheadFilter` defaults to 40 concurrent translations, 20 TTS requests, and 2 login/register password hashes per instance. Override with `app.bulkhead.translate-max`, `app.bulkhead.tts-max`, `app.bulkhead.auth-hash-max`, and `app.bulkhead.auth-hash-wait-ms` after observing staging metrics.
+- `ConcurrencyBulkheadFilter` defaults to 40 concurrent translations, 20 TTS requests, and one login/register password hash per JVM-visible processor. Override with `app.bulkhead.translate-max`, `app.bulkhead.tts-max`, `app.bulkhead.auth-hash-max`, and `app.bulkhead.auth-hash-wait-ms` after observing staging metrics.
 - The Docker entrypoint currently uses `-XX:MaxRAMPercentage=70.0` and `-XX:+ExitOnOutOfMemoryError`; no Render memory plan is recorded, so this audit does not claim that 70% is optimal.
 - Tomcat thread and connection defaults have not been changed. Tune them only with the Render instance size and load-test results.
 

@@ -1,7 +1,9 @@
 package com.just.AiAutomationTranslater.translatorservice.vocabulary.controller;
 
-import com.just.AiAutomationTranslater.translatorservice.enums.Language;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.just.AiAutomationTranslater.translatorservice.common.language.Language;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.GlobalExceptionsHandler;
+import com.just.AiAutomationTranslater.translatorservice.common.web.ApiErrorResponseFactory;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.dto.TermDTO;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.dto.SaveTermRequest;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.service.VocabularyService;
@@ -26,6 +28,7 @@ import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
@@ -69,7 +72,8 @@ class VocabularyControllerTest {
         mockMvc = MockMvcBuilders.standaloneSetup(vocabularyController)
                 .setValidator(validator)
                 .setCustomArgumentResolvers(new PageableHandlerMethodArgumentResolver())
-                .setControllerAdvice(new GlobalExceptionsHandler(messageSource))
+                .setControllerAdvice(new GlobalExceptionsHandler(
+                        messageSource, new ApiErrorResponseFactory(new ObjectMapper(), messageSource)))
                 .build();
     }
 
@@ -87,12 +91,14 @@ class VocabularyControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"termWord":"hello","sourceLanguage":"ENGLISH","targetLanguage":"FRENCH",
-                                 "termDefinitions":["greeting"],"exampleSentence":"hello there","exampleDefinition":"bonjour"}
+                                 "termDefinitions":["greeting"],"exampleSentence":"hello there","exampleTranslation":"bonjour"}
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.statusCode").value(200))
                 .andExpect(jsonPath("$.message").value("Term saved successfully"))
-                .andExpect(jsonPath("$.data.termWord").value("hello"));
+                .andExpect(jsonPath("$.data.termWord").value("hello"))
+                .andExpect(jsonPath("$.data.termExamples").isArray())
+                .andExpect(jsonPath("$.data.exampleTranslations").isArray());
 
         verify(vocabularyService).confirmTermSave(any());
     }
@@ -204,11 +210,7 @@ class VocabularyControllerTest {
     }
 
     private TermDTO termDTO(String termWord) {
-        TermDTO dto = new TermDTO();
-        dto.setId(8L);
-        dto.setTermWord(termWord);
-        dto.setSourceLanguage(Language.ENGLISH);
-        dto.setTargetLanguage(Language.FRENCH);
-        return dto;
+        return new TermDTO(8L, termWord, Language.ENGLISH, Language.FRENCH,
+                Set.of(), Set.of(), Set.of());
     }
 }

@@ -4,8 +4,9 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.dto.LoginReque
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.LoginResponse;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.RegisterRequest;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.EmailVerificationService;
-import com.just.AiAutomationTranslater.translatorservice.authuser.service.RefreshTokenService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.AuthService;
+import com.just.AiAutomationTranslater.translatorservice.authuser.service.PasswordManagementService;
+import com.just.AiAutomationTranslater.translatorservice.authuser.service.RefreshTokenService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,6 +42,9 @@ class AuthControllerTest {
 
     @Mock
     private RefreshTokenService refreshTokenService;
+
+    @Mock
+    private PasswordManagementService passwordManagementService;
 
     @Spy
     private ResourceBundleMessageSource messageSource = messageSource();
@@ -144,11 +148,23 @@ class AuthControllerTest {
         mockMvc.perform(post("/api/v1/auth/verify-email")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"email":"test@example.com","code":"123456"}
+                                {"email":"test@example.com","code":"123456","password":"Password123!"}
                                 """))
                 .andExpect(status().isOk());
 
         verify(emailVerificationService).verifyEmail(any());
+    }
+
+    @Test
+    void verifyEmail_whenPasswordIsMissing_returnsBadRequestWithoutCallingService() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/verify-email")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"test@example.com","code":"123456"}
+                                """))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(emailVerificationService);
     }
 
     @Test
@@ -172,6 +188,6 @@ class AuthControllerTest {
                                 """))
                 .andExpect(status().isBadRequest());
 
-        verifyNoInteractions(authService, emailVerificationService, refreshTokenService);
+        verifyNoInteractions(authService, emailVerificationService, refreshTokenService, passwordManagementService);
     }
 }

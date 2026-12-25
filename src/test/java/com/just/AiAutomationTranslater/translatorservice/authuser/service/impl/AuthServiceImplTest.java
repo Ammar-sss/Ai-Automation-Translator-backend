@@ -13,11 +13,11 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.service.Refres
 import com.just.AiAutomationTranslater.translatorservice.exceptions.BadRequestException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
-import com.just.AiAutomationTranslater.translatorservice.role.entity.Role;
-import com.just.AiAutomationTranslater.translatorservice.role.repository.RoleRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.role.entity.Role;
+import com.just.AiAutomationTranslater.translatorservice.authuser.role.repository.RoleRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.security.VerificationCodeHasher;
+import com.just.AiAutomationTranslater.translatorservice.common.crypto.TokenHasher;
 import com.just.AiAutomationTranslater.translatorservice.security.JwtService;
-import com.just.AiAutomationTranslater.translatorservice.security.TokenHasher;
-import com.just.AiAutomationTranslater.translatorservice.security.VerificationCodeHasher;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import org.hibernate.exception.ConstraintViolationException;
@@ -134,6 +134,7 @@ class AuthServiceImplTest {
         testPassword = "Password123!";
         testRefreshToken = "refresh-token-jwt";
         hashedRefreshToken = TokenHasher.sha256(testRefreshToken);
+        ReflectionTestUtils.setField(authService, "dummyPasswordHash", "dummy-password-hash");
         lenient().when(verificationCodeHasher.hash(anyLong(), anyString()))
                 .thenAnswer(invocation -> TokenHasher.sha256(
                         invocation.getArgument(0) + ":" + invocation.getArgument(1)));
@@ -142,8 +143,6 @@ class AuthServiceImplTest {
         ReflectionTestUtils.setField(emailVerificationServiceImpl, "maxVerificationAttempts", 5);
         ReflectionTestUtils.setField(emailVerificationServiceImpl, "maxCodesPerDay", 10);
 
-        lenient().when(emailVerificationService.isDailyCapReached(any(User.class)))
-                .thenAnswer(invocation -> emailVerificationServiceImpl.isDailyCapReached(invocation.getArgument(0)));
         lenient().doAnswer(invocation -> {
             emailVerificationServiceImpl.issueVerificationCode(invocation.getArgument(0));
             return null;
@@ -193,7 +192,7 @@ class AuthServiceImplTest {
         @DisplayName("login_whenValidCredentials_returnsLoginResponseWithTokens")
         void login_whenValidCredentials_returnsLoginResponseWithTokens() {
             // Arrange
-            given(userRepository.findByEmailIgnoreCase(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
             given(passwordEncoder.matches(testPassword, testUser.getPassword())).willReturn(true);
             given(userRepository.recordSuccessfulLogin(eq(1L), any(Instant.class))).willReturn(1);
             LoginResponse expected = new LoginResponse();
@@ -216,15 +215,15 @@ class AuthServiceImplTest {
         @DisplayName("login_whenEmailNotFound_throwsUnauthorizedAccessException")
         void login_whenEmailNotFound_throwsUnauthorizedAccessException() {
             // Arrange
-            given(userRepository.findByEmailIgnoreCase(testEmail.toLowerCase())).willReturn(Optional.empty());
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.empty());
 
             // Act & Assert
             assertThatThrownBy(() -> authService.login(validLoginRequest))
                     .isInstanceOf(UnauthorizedAccessException.class)
                     .hasMessage("Invalid email or password");
 
-            verify(userRepository).findByEmailIgnoreCase(testEmail.toLowerCase());
-            verify(passwordEncoder).matches(eq(testPassword), isNull());
+            verify(userRepository).findByEmail(testEmail.toLowerCase());
+            verify(passwordEncoder).matches(testPassword, "dummy-password-hash");
             verifyNoMoreInteractions(userRepository, passwordEncoder, refreshTokenService,
                     refreshTokenRepository, modelMapper);
         }
@@ -245,7 +244,7 @@ class AuthServiceImplTest {
                     .lastLoginAttempt(null)
                     .roles(new HashSet<>(Set.of(userRole)))
                     .build();
-            given(userRepository.findByEmailIgnoreCase(testEmail.toLowerCase())).willReturn(Optional.of(disabledUser));
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(disabledUser));
             given(passwordEncoder.matches(testPassword, disabledUser.getPassword())).willReturn(true);
 
             // Act & Assert
@@ -253,7 +252,7 @@ class AuthServiceImplTest {
                     .isInstanceOf(UnauthorizedAccessException.class)
                     .hasMessage("Your account is disabled");
 
-            verify(userRepository).findByEmailIgnoreCase(testEmail.toLowerCase());
+            verify(userRepository).findByEmail(testEmail.toLowerCase());
             verify(passwordEncoder).matches(testPassword, disabledUser.getPassword());
             verifyNoMoreInteractions(userRepository, passwordEncoder, refreshTokenService,
                     refreshTokenRepository, modelMapper);
@@ -275,14 +274,14 @@ class AuthServiceImplTest {
                     .lastLoginAttempt(null)
                     .roles(new HashSet<>(Set.of(userRole)))
                     .build();
-            given(userRepository.findByEmailIgnoreCase(testEmail.toLowerCase())).willReturn(Optional.of(lockedUser));
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(lockedUser));
 
             // Act & Assert
             assertThatThrownBy(() -> authService.login(validLoginRequest))
                     .isInstanceOf(UnauthorizedAccessException.class)
                     .hasMessage("Invalid email or password");
 
-            verify(userRepository).findByEmailIgnoreCase(testEmail.toLowerCase());
+            verify(userRepository).findByEmail(testEmail.toLowerCase());
             verify(passwordEncoder).matches(testPassword, lockedUser.getPassword());
             verifyNoMoreInteractions(userRepository, passwordEncoder, refreshTokenService,
                     refreshTokenRepository, modelMapper);
@@ -304,7 +303,7 @@ class AuthServiceImplTest {
                     .lastLoginAttempt(null)
                     .roles(new HashSet<>(Set.of(userRole)))
                     .build();
-            given(userRepository.findByEmailIgnoreCase(testEmail.toLowerCase())).willReturn(Optional.of(lockedUser));
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(lockedUser));
             given(passwordEncoder.matches(testPassword, lockedUser.getPassword())).willReturn(true);
             given(userRepository.recordSuccessfulLogin(eq(1L), any(Instant.class))).willReturn(1);
             given(refreshTokenService.createSession(lockedUser)).willReturn(new LoginResponse());
@@ -323,7 +322,7 @@ class AuthServiceImplTest {
         @Test
         @DisplayName("login_whenInvalidPassword_incrementsFailedAttemptsAndTriesToLock")
         void login_whenInvalidPassword_incrementsFailedAttemptsAndTriesToLock() {
-            given(userRepository.findByEmailIgnoreCase(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
             given(passwordEncoder.matches(testPassword, testUser.getPassword())).willReturn(false);
 
             assertThatThrownBy(() -> authService.login(validLoginRequest))
@@ -343,7 +342,7 @@ class AuthServiceImplTest {
             requestWithWhitespace.setEmail("  " + testEmail.toUpperCase() + "  ");
             requestWithWhitespace.setPassword(testPassword);
 
-            given(userRepository.findByEmailIgnoreCase(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
             given(passwordEncoder.matches(testPassword, testUser.getPassword())).willReturn(true);
             given(userRepository.recordSuccessfulLogin(eq(1L), any(Instant.class))).willReturn(1);
             given(refreshTokenService.createSession(testUser)).willReturn(new LoginResponse());
@@ -352,7 +351,7 @@ class AuthServiceImplTest {
             authService.login(requestWithWhitespace);
 
             // Assert
-            verify(userRepository).findByEmailIgnoreCase(testEmail.toLowerCase());
+            verify(userRepository).findByEmail(testEmail.toLowerCase());
         }
 
         @Test
@@ -364,7 +363,7 @@ class AuthServiceImplTest {
                     .enabled(false)
                     .emailVerified(true)
                     .build();
-            given(userRepository.findByEmailIgnoreCase(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
             given(passwordEncoder.matches(testPassword, testUser.getPassword())).willReturn(true);
             given(userRepository.recordSuccessfulLogin(eq(1L), any(Instant.class))).willReturn(0);
             given(userRepository.findById(1L)).willReturn(Optional.of(disabledUser));
@@ -478,13 +477,12 @@ class AuthServiceImplTest {
         }
 
         @Test
-        @DisplayName("register_whenUnverifiedEmailExistsPreservesCredentialsAndIssuesNewCode")
-        void register_whenUnverifiedEmailExistsPreservesCredentialsAndIssuesNewCode() {
+        @DisplayName("register_whenUnverifiedEmailExistsPreservesCredentialsAndRequestsVerificationResend")
+        void register_whenUnverifiedEmailExistsPreservesCredentialsAndRequestsVerificationResend() {
             // Arrange
             testUser.setEmailVerified(false);
             testUser.setUsername("olduser");
             given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
-            given(emailVerificationService.isDailyCapReached(testUser)).willReturn(false);
             // Act
             authService.register(validRegisterRequest);
 
@@ -493,7 +491,7 @@ class AuthServiceImplTest {
             assertThat(testUser.getUsername()).isEqualTo("olduser");
             assertThat(testUser.getPassword()).isEqualTo("encoded-password");
             verify(refreshTokenRepository, never()).revokeAllByUserEmail(any(), any(Instant.class));
-            verify(emailVerificationService).issueVerificationCode(testUser);
+            verify(emailVerificationService).resendVerification(any(ResendVerificationRequest.class));
         }
 
         private DataIntegrityViolationException uniqueConstraintViolation(String constraintName) {
@@ -939,7 +937,7 @@ class AuthServiceImplTest {
         @DisplayName("login_whenEmailNotVerified_throwsUnauthorizedAccessException")
         void login_whenEmailNotVerified_throwsUnauthorizedAccessException() {
             testUser.setEmailVerified(false);
-            given(userRepository.findByEmailIgnoreCase(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
             given(passwordEncoder.matches(testPassword, testUser.getPassword())).willReturn(true);
 
             assertThatThrownBy(() -> authService.login(validLoginRequest))
@@ -993,15 +991,18 @@ class AuthServiceImplTest {
             VerifyEmailRequest request = new VerifyEmailRequest();
             request.setEmail(testEmail);
             request.setCode(code);
+            request.setPassword(testPassword);
 
             given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
             given(verificationTokenRepository.findTopByUserIdOrderByCreatedAtDesc(1L)).willReturn(Optional.of(token));
             given(verificationTokenRepository.incrementAttempts(10L, 5)).willReturn(1);
             given(verificationTokenRepository.markUsed(eq(10L), any(Instant.class))).willReturn(1);
+            given(passwordEncoder.encode(testPassword)).willReturn("victim-encoded-password");
 
             emailVerificationServiceImpl.verifyEmail(request);
 
             assertThat(testUser.isEmailVerified()).isTrue();
+            assertThat(testUser.getPassword()).isEqualTo("victim-encoded-password");
             verify(verificationTokenRepository).markUsed(eq(10L), any(Instant.class));
             verify(userRepository).save(testUser);
         }
@@ -1022,6 +1023,7 @@ class AuthServiceImplTest {
             VerifyEmailRequest request = new VerifyEmailRequest();
             request.setEmail(testEmail);
             request.setCode("999999");
+            request.setPassword(testPassword);
 
             given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
             given(verificationTokenRepository.findTopByUserIdOrderByCreatedAtDesc(1L)).willReturn(Optional.of(token));
@@ -1053,6 +1055,7 @@ class AuthServiceImplTest {
             VerifyEmailRequest request = new VerifyEmailRequest();
             request.setEmail(testEmail);
             request.setCode("123456");
+            request.setPassword(testPassword);
 
             given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
             given(verificationTokenRepository.findTopByUserIdOrderByCreatedAtDesc(1L)).willReturn(Optional.of(token));
@@ -1082,6 +1085,7 @@ class AuthServiceImplTest {
             VerifyEmailRequest request = new VerifyEmailRequest();
             request.setEmail(testEmail);
             request.setCode("123456");
+            request.setPassword(testPassword);
 
             given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
             given(verificationTokenRepository.findTopByUserIdOrderByCreatedAtDesc(1L)).willReturn(Optional.of(token));
@@ -1098,6 +1102,7 @@ class AuthServiceImplTest {
             VerifyEmailRequest request = new VerifyEmailRequest();
             request.setEmail(testEmail);
             request.setCode("123456");
+            request.setPassword(testPassword);
 
             given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
 

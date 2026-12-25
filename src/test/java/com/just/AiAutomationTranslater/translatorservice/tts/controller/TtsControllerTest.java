@@ -1,7 +1,8 @@
 package com.just.AiAutomationTranslater.translatorservice.tts.controller;
 
-import com.just.AiAutomationTranslater.translatorservice.enums.Language;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.GlobalExceptionsHandler;
+import com.just.AiAutomationTranslater.translatorservice.common.web.ApiErrorResponseFactory;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.TtsException;
 import com.just.AiAutomationTranslater.translatorservice.tts.dto.TtsRequest;
 import com.just.AiAutomationTranslater.translatorservice.tts.service.TtsService;
@@ -25,7 +26,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -55,7 +55,8 @@ class TtsControllerTest {
         validator.afterPropertiesSet();
         mockMvc = MockMvcBuilders.standaloneSetup(ttsController)
                 .setValidator(validator)
-                .setControllerAdvice(new GlobalExceptionsHandler(messageSource))
+                .setControllerAdvice(new GlobalExceptionsHandler(
+                        messageSource, new ApiErrorResponseFactory(new ObjectMapper(), messageSource)))
                 .build();
     }
 
@@ -99,44 +100,11 @@ class TtsControllerTest {
     }
 
     @Test
-    void stream_returnsMp3AndForwardsRequestBody() throws Exception {
-        byte[] audio = {4, 5, 6};
-        given(ttsService.generateSpeech(any(TtsRequest.class))).willReturn(audio);
-
+    void streamRouteIsNotExposed() throws Exception {
         mockMvc.perform(post("/api/v1/tts/stream")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"text":"hello","language":"ENGLISH","voiceId":"voice123"}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(content().contentType(MediaType.valueOf("audio/mpeg")))
-                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"speech.mp3\""))
-                .andExpect(content().bytes(audio));
-
-        verify(ttsService).generateSpeech(org.mockito.ArgumentMatchers.argThat(request ->
-                "hello".equals(request.getText())
-                        && request.getLanguage() == Language.ENGLISH
-                        && "voice123".equals(request.getVoiceId())));
-    }
-
-    @Test
-    void stream_rejectsInvalidRequestWithoutCallingService() throws Exception {
-        mockMvc.perform(post("/api/v1/tts/stream")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("""
-                                        {"text":"hello","language":"ENGLISH","voiceId":"invalid-voice"}
-                                        """))
-                .andExpect(status().isBadRequest());
-
-        verifyNoInteractions(ttsService);
-    }
-
-    @Test
-    void stream_rejectsGetRequestsWithoutCallingService() throws Exception {
-        mockMvc.perform(get("/api/v1/tts/stream")
-                                .param("text", "private text")
-                                .param("language", "ENGLISH"))
-                        .andExpect(status().isMethodNotAllowed());
+                        .content("{}"))
+                .andExpect(status().isNotFound());
 
         verifyNoInteractions(ttsService);
     }

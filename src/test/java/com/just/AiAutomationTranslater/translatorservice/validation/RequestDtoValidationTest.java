@@ -1,7 +1,9 @@
 package com.just.AiAutomationTranslater.translatorservice.validation;
 
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.RegisterRequest;
-import com.just.AiAutomationTranslater.translatorservice.role.dto.RoleDTO;
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.DeleteMyAccountRequest;
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.VerifyEmailRequest;
+import com.just.AiAutomationTranslater.translatorservice.authuser.role.dto.RoleDTO;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.dto.SaveTermRequest;
 import jakarta.validation.Validator;
 import jakarta.validation.ValidatorFactory;
@@ -45,9 +47,8 @@ class RequestDtoValidationTest {
 
     @Test
     void freeTextFieldsRejectNullCharacters() {
-        SaveTermRequest request = new SaveTermRequest();
-        request.setTermWord("term\u0000word");
-        request.setTermDefinitions(Set.of("definition\u0000text"));
+        SaveTermRequest request = new SaveTermRequest(
+                "term\u0000word", null, null, null, Set.of("definition\u0000text"), null);
 
         assertThat(validator.validate(request))
                 .anySatisfy(violation -> assertThat(violation.getPropertyPath().toString()).isEqualTo("termWord"))
@@ -64,5 +65,41 @@ class RequestDtoValidationTest {
 
         assertThat(validator.validate(request))
                 .anySatisfy(violation -> assertThat(violation.getPropertyPath().toString()).isEqualTo("username"));
+    }
+
+    @Test
+    void emailVerificationPasswordMustBePresentAndWithinBcryptByteLimit() {
+        VerifyEmailRequest blankPassword = verificationRequest(" ");
+        VerifyEmailRequest oversizedPassword = verificationRequest("A".repeat(73));
+
+        assertThat(validator.validate(blankPassword))
+                .anySatisfy(violation -> assertThat(violation.getPropertyPath().toString()).isEqualTo("password"));
+        assertThat(validator.validate(oversizedPassword))
+                .anySatisfy(violation -> assertThat(violation.getPropertyPath().toString()).isEqualTo("password"));
+    }
+
+    @Test
+    void accountDeletionPasswordMustBePresentAndWithinBcryptByteLimit() {
+        DeleteMyAccountRequest blankPassword = deletionRequest(" ");
+        DeleteMyAccountRequest oversizedPassword = deletionRequest("A".repeat(73));
+
+        assertThat(validator.validate(blankPassword))
+                .anySatisfy(violation -> assertThat(violation.getPropertyPath().toString()).isEqualTo("password"));
+        assertThat(validator.validate(oversizedPassword))
+                .anySatisfy(violation -> assertThat(violation.getPropertyPath().toString()).isEqualTo("password"));
+    }
+
+    private DeleteMyAccountRequest deletionRequest(String password) {
+        DeleteMyAccountRequest request = new DeleteMyAccountRequest();
+        request.setPassword(password);
+        return request;
+    }
+
+    private VerifyEmailRequest verificationRequest(String password) {
+        VerifyEmailRequest request = new VerifyEmailRequest();
+        request.setEmail("user@example.com");
+        request.setCode("123456");
+        request.setPassword(password);
+        return request;
     }
 }

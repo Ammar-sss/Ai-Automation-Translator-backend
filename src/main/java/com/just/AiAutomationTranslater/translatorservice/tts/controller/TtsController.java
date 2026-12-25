@@ -1,6 +1,7 @@
 package com.just.AiAutomationTranslater.translatorservice.tts.controller;
 
 import com.just.AiAutomationTranslater.translatorservice.tts.dto.TtsRequest;
+import com.just.AiAutomationTranslater.translatorservice.common.web.ApiPaths;
 import com.just.AiAutomationTranslater.translatorservice.tts.service.TtsService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -11,13 +12,12 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/api/v1/tts")
+@RequestMapping(ApiPaths.TTS)
 public class TtsController {
 
     private final TtsService ttsService;
 
-    // POST endpoint (standard JSON body)
-    @PostMapping(value = {"/synthesize", "/stream"}, produces = "audio/mpeg")
+    @PostMapping(value = ApiPaths.Tts.SYNTHESIZE_PATH, produces = "audio/mpeg")
     public ResponseEntity<byte[]> synthesize(@Valid @RequestBody TtsRequest request) {
         byte[] audioData = ttsService.generateSpeech(request);
 

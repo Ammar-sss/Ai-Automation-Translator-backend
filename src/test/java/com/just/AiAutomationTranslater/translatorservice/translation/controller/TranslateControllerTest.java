@@ -1,10 +1,12 @@
 package com.just.AiAutomationTranslater.translatorservice.translation.controller;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.GlobalExceptionsHandler;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.TranslationAiException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnrecognizedTermException;
-import com.just.AiAutomationTranslater.translatorservice.translation.dto.AiResponse;
+import com.just.AiAutomationTranslater.translatorservice.translation.dto.TranslationResponse;
 import com.just.AiAutomationTranslater.translatorservice.translation.service.TranslationService;
+import com.just.AiAutomationTranslater.translatorservice.common.web.ApiErrorResponseFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -19,7 +21,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 
-import java.util.Set;
+import java.util.List;
 import java.util.Locale;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -60,16 +62,15 @@ class TranslateControllerTest {
         validator.afterPropertiesSet();
         mockMvc = MockMvcBuilders.standaloneSetup(translateController)
                 .setValidator(validator)
-                .setControllerAdvice(new GlobalExceptionsHandler(messageSource))
+                .setControllerAdvice(new GlobalExceptionsHandler(
+                        messageSource, new ApiErrorResponseFactory(new ObjectMapper(), messageSource)))
                 .build();
     }
 
     @Test
     void translate_whenArabicLocaleIsRequested_returnsArabicMessage() throws Exception {
-        AiResponse response = AiResponse.builder()
-                .termWord("hello")
-                .termDefinitions(Set.of("bonjour"))
-                .build();
+        TranslationResponse response = new TranslationResponse(
+                "hello", null, List.of("premier sens", "deuxième sens"), null);
         given(translationService.translate(any())).willReturn(response);
 
         mockMvc.perform(post("/api/v1/translate")
@@ -89,12 +90,8 @@ class TranslateControllerTest {
 
     @Test
     void translate_whenRequestIsValidReturnsTranslationEnvelope() throws Exception {
-        AiResponse response = AiResponse.builder()
-                .termWord("hello")
-                .termDefinitions(Set.of("bonjour"))
-                .exampleSentence("Hello")
-                .exampleDefinition("Bonjour")
-                .build();
+        TranslationResponse response = new TranslationResponse(
+                "hello", "Hello", List.of("premier sens", "deuxième sens"), "Bonjour");
         given(translationService.translate(any())).willReturn(response);
 
         mockMvc.perform(post("/api/v1/translate")
@@ -106,7 +103,8 @@ class TranslateControllerTest {
                 .andExpect(jsonPath("$.statusCode").value(200))
                 .andExpect(jsonPath("$.message").value("Translation successful"))
                 .andExpect(jsonPath("$.data.termWord").value("hello"))
-                .andExpect(jsonPath("$.data.termDefinitions[0]").value("bonjour"));
+                .andExpect(jsonPath("$.data.termDefinitions[0]").value("premier sens"))
+                .andExpect(jsonPath("$.data.termDefinitions[1]").value("deuxième sens"));
 
         verify(translationService).translate(any());
     }
