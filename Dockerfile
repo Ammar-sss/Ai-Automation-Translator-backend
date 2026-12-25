@@ -1,5 +1,5 @@
 # ---- Build stage ----
-FROM maven:3-eclipse-temurin-25@sha256:76d19431f9ac48f100fc7b0ba10590c643816dfbe302edc8edeca954c4772cbd AS build
+FROM maven:3-eclipse-temurin-27@sha256:d83a21e811015316979636601b39ad091a98b3dd544268e4ebb3521401daa6b4 AS build
 WORKDIR /app
 COPY pom.xml .
 RUN set -eu; \
