@@ -1,6 +1,6 @@
 # Part 3: Performance & Concurrency Audit (100 Concurrent Users)
 
-Project: `translatorservice` · Stack: Java 25, Spring Boot 4.1.2, PostgreSQL (Neon) + Flyway, Redis (Lettuce), Caffeine, Spring AI (Google GenAI)
+Project: `translatorservice` · Stack: Java 25, Spring Boot 4.1.3, PostgreSQL (Neon) + Flyway, Redis (Lettuce), Caffeine, Spring AI (Google GenAI)
 
 > This is a static audit, not a completed load test. Capacity estimates below are hypotheses until measured on staging. Part 1–2 fixes already applied are reflected in the implementation status; the appendix retains some initial proposal snippets that were intentionally not adopted.
 
@@ -54,7 +54,7 @@ Database connection failures and query timeouts now map to 503 with `Retry-After
 ### Part 3 implementation status
 
 - **Implemented:** 3-set entity graph for term detail; owner-scoped bulk delete with database cascades; V8 indexes; AI/auth hashing concurrency bulkheads. Existing R-01 work already bounds database waits and maps database failures to 503; R-09 already coalesces translation cache misses.
-- **Verification:** `mvn verify` passed with 232 tests, 0 failures, 0 errors, and 2 skipped locally. `FlywayPostgresCompatibilityTest` separately applied V1–V8 and validated the Hibernate schema against disposable PostgreSQL 17; existing PostgreSQL integration checks confirmed detail loading and cascade deletes.
+- **Verification:** `mvn verify` passed with 232 tests, 0 failures, 0 errors, and 2 skipped locally (recorded result). The last recorded `FlywayPostgresCompatibilityTest` run applied V1–V8 and validated the Hibernate schema against disposable PostgreSQL 17. The current test expects V12, but no evidence confirms PostgreSQL execution of V9–V12; the compatibility test remains gated by `POSTGRES_MIGRATION_TEST=true`.
 - **Deferred pending measurements/design:** Hikari pool expansion, role-list API contract changes, and authentication lookup caching. A local Caffeine auth cache can serve stale enabled/role state and does not invalidate across Render replicas, so the proposed 10-second cache is not applied.
 - **Not run:** No 100-VU k6 load test has been run. Requires a staging URL and staging-only tokens; static estimates must not be reported as measured capacity.
 
@@ -72,7 +72,7 @@ All scripts are single `EVALSHA` calls on one shared, multiplexed Lettuce connec
 **Cache behaviour:**
 
 - `translations`: key is `term:source:target`, case-sensitive. `sync=true` coalesces concurrent misses. Failed lookups such as `UNRECOGNIZED` aren't cached, so repeated unknown terms can re-hit Gemini, bounded by quotas.
-- `tts`: key is `language:voice:lowercased-text`; synchronized loading is intentionally disabled so blocking provider I/O does not run inside Caffeine's cache computation. Simultaneous cold misses may duplicate provider calls. The cache is capped at 64 MB.
+- `tts`: key is the requested voice marker plus trimmed, case-preserved text; language is excluded because it is not sent to ElevenLabs. Synchronized loading is intentionally disabled so blocking provider I/O does not run inside Caffeine's cache computation. Simultaneous cold misses may duplicate provider calls. The cache is capped at 64 MB.
 - Metrics: `recordStats()` is on, but Actuator exposes only `health`, so hit rates are invisible. Expose `metrics` internally before tuning TTLs.
 
 ## 5. Runtime limits and tuning decisions

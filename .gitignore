@@ -1,3 +1,4 @@
+*.md
 HELP.md
 target/
 .mvn/wrapper/maven-wrapper.jar
@@ -41,3 +42,8 @@ build/
 ### Local k6 test artifacts ###
 /users.json
 /local-*-summary.json
+
+AUDIT_BASELINE.md
+Part3_Performance_Audit.md
+CHAT_WORK_CHANGELOG.md
+
