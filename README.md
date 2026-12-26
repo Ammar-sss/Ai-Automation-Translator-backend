@@ -19,7 +19,7 @@ AI-generated translations and speech may be inaccurate. Review outputs when corr
 | Area | Technology |
 |---|---|
 | Language | Java 25 |
-| Application and HTTP API | Spring Boot 4.1.2, Spring MVC, Spring Security |
+| Application and HTTP API | Spring Boot 4.1.3, Spring MVC, Spring Security |
 | Authentication | JWT access and refresh tokens, BCrypt |
 | Persistence | PostgreSQL, Spring Data JPA, Flyway |
 | Shared rate limits and quotas | Redis with Lettuce |
@@ -111,7 +111,7 @@ The API is available at `http://localhost:8080`; use `http://localhost:8080/actu
 
 ## API
 
-All application routes are under `/api/v1`. The six authentication `POST` routes and `GET /actuator/health/**` are public. Other routes require `Authorization: Bearer <access-token>`. Admin and role-management routes additionally require the admin role. Most JSON responses use a `{ "statusCode", "message", "data" }` envelope; TTS routes return `audio/mpeg` bytes. Request and response DTOs are defined in the source; generated Swagger/OpenAPI documentation is not currently configured.
+All application routes are under `/api/v1`. The eight authentication `POST` routes and `GET /actuator/health/**` are public. Other routes require `Authorization: Bearer <access-token>`. Admin and role-management routes additionally require the admin role. Most JSON responses use a `{ "statusCode", "message", "data" }` envelope; TTS routes return `audio/mpeg` bytes. Request and response DTOs are defined in the source; generated Swagger/OpenAPI documentation is not currently configured.
 
 | Method | Route | Purpose |
 |---|---|---|
@@ -121,7 +121,10 @@ All application routes are under `/api/v1`. The six authentication `POST` routes
 | `POST` | `/api/v1/auth/logout` | Revoke a refresh token. |
 | `POST` | `/api/v1/auth/verify-email` | Verify an email address. |
 | `POST` | `/api/v1/auth/resend-verification` | Resend an email verification code. |
+| `POST` | `/api/v1/auth/password/forgot` | Request a password-reset code by email. |
+| `POST` | `/api/v1/auth/password/reset` | Reset a password using the email and verification code. |
 | `GET`, `PUT`, `DELETE` | `/api/v1/users/me` | Read, update, or delete the current user's account. |
+| `POST` | `/api/v1/users/me/password` | Change the authenticated user's password. |
 | `POST` | `/api/v1/translate` | Translate a word or expression. |
 | `POST` | `/api/v1/tts/synthesize`, `/api/v1/tts/stream` | Generate speech; both routes return MP3 audio. |
 | `POST` | `/api/v1/vocabulary` | Save a vocabulary term. |
@@ -146,7 +149,7 @@ All application routes are under `/api/v1`. The six authentication `POST` routes
 - Vocabulary operations are scoped to the authenticated owner. Production limits include a 5,000-term per-user cap; request bodies are limited to 64 KiB.
 - Redis provides shared rate limits and AI quotas. Operations protected by Redis controls fail closed if Redis is unavailable; local caches and bulkheads are per instance.
 - Health endpoints are exposed; a public metrics dashboard is not configured.
-- Password reset and password change flows are not currently implemented. Account deletion is available at `DELETE /api/v1/users/me`.
+- Password reset is available by email verification code, and authenticated users can change their password at `POST /api/v1/users/me/password`. Account deletion is available at `DELETE /api/v1/users/me`.
 - Translation and speech requests may send user-provided text to Google Gemini or ElevenLabs. Review those providers' data handling and your own privacy requirements before deployment.
 
 These controls do not establish production capacity. Benchmark the intended deployment environment before setting latency or throughput expectations.
