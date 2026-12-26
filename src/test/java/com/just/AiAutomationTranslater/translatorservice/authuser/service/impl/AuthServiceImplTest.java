@@ -11,6 +11,7 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.repository.Ver
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.EmailVerificationService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.RefreshTokenService;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.BadRequestException;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.ConflictException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
 import com.just.AiAutomationTranslater.translatorservice.authuser.role.entity.Role;
@@ -465,32 +466,35 @@ class AuthServiceImplTest {
         }
 
         @Test
-        @DisplayName("register_whenEmailAlreadyVerified_returnsWithoutChangingAccount")
-        void register_whenEmailAlreadyVerified_returnsWithoutChangingAccount() {
+        @DisplayName("register_whenEmailAlreadyVerified_reportsConflictWithoutChangingAccount")
+        void register_whenEmailAlreadyVerified_reportsConflictWithoutChangingAccount() {
             // Arrange
             given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(testUser));
 
-            // Act
-            authService.register(validRegisterRequest);
+            // Act & Assert
+            assertThatThrownBy(() -> authService.register(validRegisterRequest))
+                    .isInstanceOf(ConflictException.class)
+                    .hasMessage("This email address is already registered. Please log in or reset your password.");
 
-            // Assert
             verify(userRepository).findByEmail(testEmail.toLowerCase());
             verify(passwordEncoder).encode(testPassword);
             verify(userRepository, never()).save(any());
             verify(emailVerificationService, never()).issueVerificationCode(any());
+            verify(emailVerificationService, never()).resendVerification(any());
             verifyNoMoreInteractions(userRepository, roleRepository, passwordEncoder);
         }
 
         @Test
-        void register_whenEmailInsertRacesWithAnotherRequest_returnsNormally() {
+        void register_whenEmailInsertRacesWithAnotherRequest_reportsConflict() {
             given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.empty());
             given(roleRepository.findByRoleName("USER")).willReturn(Optional.of(userRole));
             given(passwordEncoder.encode(testPassword)).willReturn("encoded-password");
             given(userRepository.save(any(User.class)))
                     .willThrow(uniqueConstraintViolation("uc_users_email"));
 
-            assertThatCode(() -> authService.register(validRegisterRequest))
-                    .doesNotThrowAnyException();
+            assertThatThrownBy(() -> authService.register(validRegisterRequest))
+                    .isInstanceOf(ConflictException.class)
+                    .hasMessage("This email address is already registered. Please log in or reset your password.");
 
             verify(emailVerificationService, never()).issueVerificationCode(any());
         }

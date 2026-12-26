@@ -127,4 +127,15 @@ class GlobalExceptionsHandlerTest {
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().getMessage()).isEqualTo("Data conflicts with an existing record.");
     }
+
+    @Test
+    void duplicateRegistrationReturnsConflictWithHelpfulMessage() {
+        var response = handler.handleApiException(new ConflictException(
+                "This email address is already registered. Please log in or reset your password."));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getMessage())
+                .isEqualTo("This email address is already registered. Please log in or reset your password.");
+    }
 }

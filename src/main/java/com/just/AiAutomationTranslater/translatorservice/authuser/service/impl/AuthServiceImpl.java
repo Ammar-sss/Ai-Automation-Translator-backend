@@ -11,6 +11,7 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.service.AuthSe
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.EmailVerificationService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.RefreshTokenService;
 import com.just.AiAutomationTranslater.translatorservice.common.EmailNormalizer;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.ConflictException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
 import com.just.AiAutomationTranslater.translatorservice.authuser.role.entity.Role;
@@ -137,6 +138,7 @@ public class AuthServiceImpl implements AuthService {
             if (!isEmailUniquenessViolation(ex)) {
                 throw ex;
             }
+            throw new ConflictException(message("auth.email.already.registered"));
         }
     }
 
@@ -158,7 +160,7 @@ public class AuthServiceImpl implements AuthService {
             User user = existing.get();
 
             if (user.isEmailVerified()) {
-                return;
+                throw new ConflictException(message("auth.email.already.registered"));
             }
 
             ResendVerificationRequest resendRequest = new ResendVerificationRequest();
