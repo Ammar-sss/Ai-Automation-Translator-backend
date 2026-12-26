@@ -86,11 +86,8 @@ public class AuthServiceImpl implements AuthService {
         boolean passwordOk = passwordEncoder.matches(rawPassword, user.getPassword());
 
         if (locked) {
-            if (passwordOk) {
-                throw new UnauthorizedAccessException(message(
-                        "auth.account.locked.until", user.getLockUntil().toString()));
-            }
-            throw new UnauthorizedAccessException(message(INVALID_CREDENTIALS_KEY));
+            throw new UnauthorizedAccessException(message(
+                    "auth.account.locked.until", user.getLockUntil().toString()));
         }
 
         if (!passwordOk) {
