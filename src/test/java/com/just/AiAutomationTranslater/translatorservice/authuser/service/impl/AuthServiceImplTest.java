@@ -290,8 +290,9 @@ class AuthServiceImplTest {
         }
 
         @Test
-        @DisplayName("login_whenAccountLockedAndPasswordIncorrect_keepsCredentialsGeneric")
-        void login_whenAccountLockedAndPasswordIncorrect_keepsCredentialsGeneric() {
+        @DisplayName("login_whenAccountLockedAndPasswordIncorrect_reportsLockExpiry")
+        void login_whenAccountLockedAndPasswordIncorrect_reportsLockExpiry() {
+            Instant lockUntil = Instant.now().plusSeconds(300);
             User lockedUser = User.builder()
                     .id(1L)
                     .username("testuser")
@@ -300,7 +301,7 @@ class AuthServiceImplTest {
                     .enabled(true)
                     .emailVerified(true)
                     .failedAttempts(5)
-                    .lockUntil(Instant.now().plusSeconds(300))
+                    .lockUntil(lockUntil)
                     .lastLoginAttempt(null)
                     .roles(new HashSet<>(Set.of(userRole)))
                     .build();
@@ -309,7 +310,7 @@ class AuthServiceImplTest {
 
             assertThatThrownBy(() -> authService.login(validLoginRequest))
                     .isInstanceOf(UnauthorizedAccessException.class)
-                    .hasMessage("Invalid email or password");
+                    .hasMessage("Your account is temporarily locked until " + lockUntil + " (UTC).");
 
             verify(userRepository).findByEmail(testEmail.toLowerCase());
             verify(passwordEncoder).matches(testPassword, lockedUser.getPassword());
