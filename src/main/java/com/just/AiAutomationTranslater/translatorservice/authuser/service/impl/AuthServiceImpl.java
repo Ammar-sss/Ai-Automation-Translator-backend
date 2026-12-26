@@ -86,6 +86,10 @@ public class AuthServiceImpl implements AuthService {
         boolean passwordOk = passwordEncoder.matches(rawPassword, user.getPassword());
 
         if (locked) {
+            if (passwordOk) {
+                throw new UnauthorizedAccessException(message(
+                        "auth.account.locked.until", user.getLockUntil().toString()));
+            }
             throw new UnauthorizedAccessException(message(INVALID_CREDENTIALS_KEY));
         }
 
@@ -183,7 +187,7 @@ public class AuthServiceImpl implements AuthService {
         emailVerificationService.issueVerificationCode(savedUser);
     }
 
-    private String message(String code) {
-        return messageSource.getMessage(code, null, LocaleContextHolder.getLocale());
+    private String message(String code, Object... arguments) {
+        return messageSource.getMessage(code, arguments, LocaleContextHolder.getLocale());
     }
 }

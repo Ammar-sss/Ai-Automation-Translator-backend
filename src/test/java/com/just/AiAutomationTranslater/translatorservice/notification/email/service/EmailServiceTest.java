@@ -19,6 +19,7 @@ import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 import org.thymeleaf.templatemode.TemplateMode;
 import org.thymeleaf.context.IContext;
 import org.thymeleaf.context.Context;
+import org.thymeleaf.spring6.SpringTemplateEngine;
 
 import java.time.Instant;
 import java.util.Locale;
@@ -112,12 +113,16 @@ class EmailServiceTest {
 
     @Test
     void emailTemplatesRenderLocalizedLanguageAttributes() {
-        TemplateEngine renderingEngine = new TemplateEngine();
+        SpringTemplateEngine renderingEngine = new SpringTemplateEngine();
         ClassLoaderTemplateResolver resolver = new ClassLoaderTemplateResolver();
         resolver.setPrefix("templates/");
         resolver.setSuffix(".html");
         resolver.setTemplateMode(TemplateMode.HTML);
         renderingEngine.setTemplateResolver(resolver);
+        ResourceBundleMessageSource templateMessages = new ResourceBundleMessageSource();
+        templateMessages.setBasename("languages.messages");
+        templateMessages.setDefaultEncoding("UTF-8");
+        renderingEngine.setTemplateEngineMessageSource(templateMessages);
 
         Context context = new Context(Locale.forLanguageTag("ar"));
         context.setVariable("username", "test-user");
