@@ -144,7 +144,7 @@ Earlier migrations and the compatibility test were updated as migrations were ad
 
 ## 13. Known follow-ups and compatibility notes
 
-- `README.md` has not yet been reconciled with the implemented changes: it still lists `/api/v1/tts/stream` and says password reset/change are not implemented. Update those statements and document the new password endpoints/configuration before treating the README as current.
+- The README now documents the implemented password reset/change routes and current Spring Boot version. The obsolete `/api/v1/tts/stream` alias has been removed from the API table; `/api/v1/tts/synthesize` is the supported route.
 - Update any external client consuming the former vocabulary response field `exampleDefinition` to read `exampleTranslations`. The request alias remains accepted for compatibility.
 - External clients using `/api/v1/tts/stream` must move to `/api/v1/tts/synthesize`.
 - Run the complete test suite with Java 25 and run PostgreSQL migration tests (including existing normalized duplicates) and Redis integration tests in configured environments.

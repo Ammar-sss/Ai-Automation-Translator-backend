@@ -126,7 +126,7 @@ All application routes are under `/api/v1`. The eight authentication `POST` rout
 | `GET`, `PUT`, `DELETE` | `/api/v1/users/me` | Read, update, or delete the current user's account. |
 | `POST` | `/api/v1/users/me/password` | Change the authenticated user's password. |
 | `POST` | `/api/v1/translate` | Translate a word or expression. |
-| `POST` | `/api/v1/tts/synthesize`, `/api/v1/tts/stream` | Generate speech; both routes return MP3 audio. |
+| `POST` | `/api/v1/tts/synthesize` | Generate speech and return MP3 audio. |
 | `POST` | `/api/v1/vocabulary` | Save a vocabulary term. |
 | `GET` | `/api/v1/vocabulary` | List the current user's terms (paginated; default page size 20). |
 | `GET` | `/api/v1/vocabulary/match?termWord={word}&sourceLanguage={source}&targetLanguage={target}` | Find a matching term for the current user and ordered language pair. |

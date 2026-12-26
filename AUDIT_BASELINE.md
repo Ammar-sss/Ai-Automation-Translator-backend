@@ -1,6 +1,6 @@
 # Project Audit Baseline (`translatorservice`)
-- **Last Updated:** R-01–R-13 and Part 3 fixes implemented; PostgreSQL 17 migration validation added; R-14 and staging load sign-off remain open
-- **Stack Verified:** Java 25, Spring Boot 4.1.2, PostgreSQL + Flyway, Redis (`StringRedisTemplate` / Lettuce), Caffeine, Spring AI 2.0.0 (`Google GenAI`), JJWT 0.13.0, `JavaMailSender`
+- **Last Updated:** R-01–R-13 and Part 3 code fixes implemented; JaCoCo configured; R-14 and staging/deployment sign-off remain open
+- **Stack Verified:** Java 25, Spring Boot 4.1.3, PostgreSQL + Flyway, Redis (`StringRedisTemplate` / Lettuce), Caffeine, Spring AI 2.0.0 (`Google GenAI`), JJWT 0.13.0, `JavaMailSender`
 - **Audit Method:** Static code review against Project Knowledge snapshot (citations use `Class -> method`)
 
 ## 1. Audit Scorecard
@@ -8,8 +8,8 @@
 | :--- | :--- | :--- | :--- |
 | Part 1: Startup & Functional Health | PASS | 0 | Boots cleanly; `utf8-validator` removed in `I-6`; Redis uses Lettuce (`StringRedisTemplate`), not Jedis. |
 | Part 2: Server-Breaking & Runtime Issues | WARN | 0 HIGH, 1 MEDIUM | 0 CRITICAL; R-01–R-13 are fixed. R-14 requires confirmation of production proxy addresses. |
-| Part 3: Performance & Concurrency (100 Users) | WARN | Staging load test; capacity tuning | Query/index/bulkhead improvements are implemented and PostgreSQL-verified. 100-user capacity is not yet measured. |
-| Part 4: Automated Test Suite | WARN | Coverage percentage/thresholds; three focused race/MVC tests | `mvn verify`: 232 tests, 0 failures, 0 errors, 2 locally skipped; PostgreSQL 17 migrations and Hibernate schema validation pass. Coverage tooling remains unconfigured. |
+| Part 3: Performance & Concurrency (100 Users) | WARN | Staging load test; capacity tuning | Query/index/bulkhead improvements are implemented. The last recorded PostgreSQL migration run covered V1–V8; V9–V12 and 100-user capacity remain unverified. |
+| Part 4: Automated Test Suite | WARN | Three focused race/MVC tests; verify current PostgreSQL migration chain | `mvn verify`: 232 tests, 0 failures, 0 errors, 2 locally skipped (recorded result). JaCoCo reporting and a 40% bundle line-coverage gate are configured; V9–V12 PostgreSQL execution remains unverified. |
 | Part 5: CI/CD Pipeline | WARN | Confirm required branch checks in GitHub settings | CI runs Maven verify; separate workflows scan images and publish/deploy after successful main CI. Repository files cannot verify branch-protection settings. |
 
 ## 2. Verified Architecture & Accepted Tradeoffs
@@ -46,7 +46,12 @@
 None.
 
 ### Open — Medium Priority
-- `[ ]` **R-14 [MEDIUM - verify]** (`RateLimitFilter.getClientIpKey`): `getRemoteAddr()` uses Tomcat's configured `RemoteIpValve`, but the repository does not identify production ingress/proxy address ranges. Verify trusted proxy configuration against the deployed topology before sign-off; do not broaden forwarded-header trust without that evidence.
+- `[ ]` **R-14 [MEDIUM - verify; OPEN / UNVERIFIED]** (`RateLimitFilter.getClientIpKey`): `application-prod.properties` enables `server.forward-headers-strategy=native` and names `X-Forwarded-For` / `X-Forwarded-Proto`; it does not configure `server.tomcat.remoteip.internal-proxies` or `server.tomcat.remoteip.trusted-proxies`. `RateLimitFilter` hashes `HttpServletRequest.getRemoteAddr()` and does not parse forwarded headers itself.
+  - **Repository evidence:** the production profile has no explicit Tomcat trusted-proxy ranges. The Render deployment workflow obtains `RENDER_SERVICE_ID` and health-check URL from external GitHub settings; no Render service descriptor or deployed inbound-network rules are present in this repository.
+  - **Platform evidence:** [Render Web Services](https://render.com/docs/web-services) documents that a web service's public HTTP port is not directly reachable from the public internet and that Render's load balancer terminates inbound TLS before forwarding HTTP to the service. This documents the ingress layer, but does not provide the service's connecting proxy CIDRs or specify whether/how `X-Forwarded-For` is overwritten or appended.
+  - **Tomcat behavior:** the [Tomcat 11.0.29 `RemoteIpValve` documentation](https://tomcat.apache.org/tomcat-11.0-doc/api/org/apache/catalina/valves/RemoteIpValve.html) lists a broad default `internalProxies` set (`10/8`, `172.16/12`, `192.168/16`, link-local, `100.64/10`, loopback, and IPv6 local ranges). Forwarded client information is only used through the valve's trusted-proxy processing; an untrusted direct peer is not allowed to select `getRemoteAddr()` via a forged header. The deployed Render peer's membership and header handling are not established, so this default cannot be signed off as a Render-specific trust boundary.
+  - **Behavior test:** added `RemoteIpRateLimitIntegrationTest` to exercise embedded Tomcat's `RemoteIpValve` and the real rate-limit filter for trusted forwarding and an untrusted direct peer, including exact Redis key assertions. The targeted `RateLimitFilterTest` and integration-test Maven run has not reached test compilation: `pom.xml` requires Java 25, but this environment only has Java 21 (`release version 25 not supported`). No controlled Render staging request was performed.
+  - **Evidence required to close:** obtain the deployed Render service topology and authoritative ingress/proxy address and forwarded-header behavior from the Render service configuration/platform support; run the focused Maven tests on Java 25; and complete controlled staging checks for trusted forwarding and untrusted spoof resistance. Do not guess or broaden trust. Keep R-14 open until these checks pass.
 
 ### Open — Part 3 Sign-Off
 - `[ ]` Run the documented k6 profile against staging with staging-only tokens and record p95/error results; no 100-VU capacity claim has been made.

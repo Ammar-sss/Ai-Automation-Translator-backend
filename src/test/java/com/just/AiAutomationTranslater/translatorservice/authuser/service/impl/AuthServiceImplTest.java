@@ -259,9 +259,39 @@ class AuthServiceImplTest {
         }
 
         @Test
-        @DisplayName("login_whenAccountLocked_throwsUnauthorizedAccessException")
-        void login_whenAccountLocked_throwsUnauthorizedAccessException() {
+        @DisplayName("login_whenAccountLockedAndPasswordCorrect_reportsLockExpiry")
+        void login_whenAccountLockedAndPasswordCorrect_reportsLockExpiry() {
             // Arrange
+            Instant lockUntil = Instant.now().plusSeconds(300);
+            User lockedUser = User.builder()
+                    .id(1L)
+                    .username("testuser")
+                    .email(testEmail)
+                    .password("encoded-password")
+                    .enabled(true)
+                    .emailVerified(true)
+                    .failedAttempts(5)
+                    .lockUntil(lockUntil)
+                    .lastLoginAttempt(null)
+                    .roles(new HashSet<>(Set.of(userRole)))
+                    .build();
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(lockedUser));
+            given(passwordEncoder.matches(testPassword, lockedUser.getPassword())).willReturn(true);
+
+            // Act & Assert
+            assertThatThrownBy(() -> authService.login(validLoginRequest))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Your account is temporarily locked until " + lockUntil + " (UTC).");
+
+            verify(userRepository).findByEmail(testEmail.toLowerCase());
+            verify(passwordEncoder).matches(testPassword, lockedUser.getPassword());
+            verifyNoMoreInteractions(userRepository, passwordEncoder, refreshTokenService,
+                    refreshTokenRepository, modelMapper);
+        }
+
+        @Test
+        @DisplayName("login_whenAccountLockedAndPasswordIncorrect_keepsCredentialsGeneric")
+        void login_whenAccountLockedAndPasswordIncorrect_keepsCredentialsGeneric() {
             User lockedUser = User.builder()
                     .id(1L)
                     .username("testuser")
@@ -275,8 +305,8 @@ class AuthServiceImplTest {
                     .roles(new HashSet<>(Set.of(userRole)))
                     .build();
             given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(lockedUser));
+            given(passwordEncoder.matches(testPassword, lockedUser.getPassword())).willReturn(false);
 
-            // Act & Assert
             assertThatThrownBy(() -> authService.login(validLoginRequest))
                     .isInstanceOf(UnauthorizedAccessException.class)
                     .hasMessage("Invalid email or password");

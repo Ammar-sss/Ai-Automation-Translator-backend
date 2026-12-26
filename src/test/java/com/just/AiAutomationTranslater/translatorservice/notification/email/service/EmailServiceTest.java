@@ -15,7 +15,11 @@ import org.springframework.mail.MailPreparationException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.thymeleaf.TemplateEngine;
+import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
+import org.thymeleaf.templatemode.TemplateMode;
 import org.thymeleaf.context.IContext;
+import org.thymeleaf.context.Context;
+import org.thymeleaf.spring6.SpringTemplateEngine;
 
 import java.time.Instant;
 import java.util.Locale;
@@ -105,5 +109,32 @@ class EmailServiceTest {
                 .hasMessage("Could not build verification email");
 
         verify(mailSender, never()).send(any(MimeMessage.class));
+    }
+
+    @Test
+    void emailTemplatesRenderLocalizedLanguageAttributes() {
+        SpringTemplateEngine renderingEngine = new SpringTemplateEngine();
+        ClassLoaderTemplateResolver resolver = new ClassLoaderTemplateResolver();
+        resolver.setPrefix("templates/");
+        resolver.setSuffix(".html");
+        resolver.setTemplateMode(TemplateMode.HTML);
+        renderingEngine.setTemplateResolver(resolver);
+        ResourceBundleMessageSource templateMessages = new ResourceBundleMessageSource();
+        templateMessages.setBasename("languages.messages");
+        templateMessages.setDefaultEncoding("UTF-8");
+        renderingEngine.setTemplateEngineMessageSource(templateMessages);
+
+        Context context = new Context(Locale.forLanguageTag("ar"));
+        context.setVariable("username", "test-user");
+        context.setVariable("code", "123456");
+        context.setVariable("expirationMinutes", 5L);
+
+        String verificationHtml = renderingEngine.process("email/verify-email", context);
+        String passwordResetHtml = renderingEngine.process("email/password-reset", context);
+
+        assertThat(verificationHtml).contains("lang=\"ar\"");
+        assertThat(passwordResetHtml).contains("lang=\"ar\"");
+        assertThat(verificationHtml).doesNotContain("xml:lang");
+        assertThat(passwordResetHtml).doesNotContain("xmllang", "xml:lang");
     }
 }
