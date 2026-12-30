@@ -35,9 +35,8 @@ public class User {
         this.email = EmailNormalizer.normalize(email);
     }
 
-    @Column(nullable = false)
+    @Column
     @ToString.Exclude
-    @NotBlank
     @Size(max = 72) // Bcrypt maximum input length
     private String password;
 

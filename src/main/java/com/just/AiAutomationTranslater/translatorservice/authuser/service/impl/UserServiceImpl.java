@@ -147,7 +147,8 @@ public class UserServiceImpl implements UserService {
         User user = userRepository.findById(currentUser.getId())
                 .orElseThrow(() -> new NotFoundException(message("user.not.found")));
 
-        if (!passwordEncoder.matches(currentPassword, user.getPassword())) {
+        if (user.getPassword() != null
+                && (currentPassword == null || !passwordEncoder.matches(currentPassword, user.getPassword()))) {
             throw new UnauthorizedAccessException(message("auth.invalid.credentials"));
         }
 

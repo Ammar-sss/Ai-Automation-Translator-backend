@@ -7,6 +7,9 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.dto.PasswordRe
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.RefreshTokenRequest;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.RegisterRequest;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.ResendVerificationRequest;
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.SocialLoginRequest;
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.SocialNonceRequest;
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.SocialNonceResponse;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.VerifyEmailRequest;
 import com.just.AiAutomationTranslater.translatorservice.common.web.Response;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.EmailVerificationService;
@@ -14,6 +17,7 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.service.Refres
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.AuthService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.PasswordManagementService;
 import com.just.AiAutomationTranslater.translatorservice.common.web.ApiPaths;
+import com.just.AiAutomationTranslater.translatorservice.security.CurrentUser;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.MessageSource;
@@ -30,11 +34,32 @@ public class AuthController {
     private final EmailVerificationService emailVerificationService;
     private final RefreshTokenService refreshTokenService;
     private final PasswordManagementService passwordManagementService;
+    private final CurrentUser currentUser;
     private final MessageSource messageSource;
 
     @PostMapping(ApiPaths.Auth.LOGIN_PATH)
     public ResponseEntity<Response<LoginResponse>> login(@Valid @RequestBody LoginRequest loginRequest) {
         LoginResponse response = authService.login(loginRequest);
+        return ResponseEntity.ok(Response.ok(response, message("auth.login.success")));
+    }
+
+    @PostMapping(ApiPaths.Auth.SOCIAL_NONCE_PATH)
+    public ResponseEntity<Response<SocialNonceResponse>> socialNonce(
+            @Valid @RequestBody SocialNonceRequest request) {
+        SocialNonceResponse response = authService.issueSocialNonce(request.getProvider());
+        return ResponseEntity.ok(Response.ok(response, message("auth.social.nonce.issued")));
+    }
+
+    @PostMapping(ApiPaths.Auth.SOCIAL_PATH)
+    public ResponseEntity<Response<LoginResponse>> socialLogin(@Valid @RequestBody SocialLoginRequest request) {
+        LoginResponse response = authService.socialLogin(request);
+        return ResponseEntity.ok(Response.ok(response, message("auth.login.success")));
+    }
+
+    @PostMapping(ApiPaths.Auth.SOCIAL_LINK_PATH)
+    public ResponseEntity<Response<LoginResponse>> linkSocialIdentity(
+            @Valid @RequestBody SocialLoginRequest request) {
+        LoginResponse response = authService.linkSocialIdentity(currentUser.getId(), request);
         return ResponseEntity.ok(Response.ok(response, message("auth.login.success")));
     }
 

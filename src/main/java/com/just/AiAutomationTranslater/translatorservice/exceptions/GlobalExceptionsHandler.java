@@ -122,6 +122,10 @@ public class GlobalExceptionsHandler {
 
         String localizedMessage = messageSource.getMessage(
                 ex.getMessageKey(), null, ex.getMessage(), LocaleContextHolder.getLocale());
+        if (ex instanceof AccountLinkRequiredException) {
+            return response.contentType(MediaType.APPLICATION_JSON)
+                    .body(errorResponses.fromCode(status, "ACCOUNT_LINK_REQUIRED", localizedMessage));
+        }
         return response.contentType(MediaType.APPLICATION_JSON)
                 .body(errorResponses.fromMessage(status, localizedMessage));
     }

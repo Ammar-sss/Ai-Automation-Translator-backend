@@ -104,7 +104,8 @@ public class PasswordManagementServiceImpl implements PasswordManagementService 
         User user = userRepository.findByIdForUpdate(currentUser.getId())
                 .orElseThrow(() -> new NotFoundException(message("user.not.found")));
 
-        if (currentPassword == null || !passwordEncoder.matches(currentPassword, user.getPassword())) {
+        if (currentPassword == null || user.getPassword() == null
+                || !passwordEncoder.matches(currentPassword, user.getPassword())) {
             throw new UnauthorizedAccessException(message("auth.invalid.credentials"));
         }
 
@@ -153,7 +154,7 @@ public class PasswordManagementServiceImpl implements PasswordManagementService 
     }
 
     private void updatePassword(User user, String newPassword) {
-        if (passwordEncoder.matches(newPassword, user.getPassword())) {
+        if (user.getPassword() != null && passwordEncoder.matches(newPassword, user.getPassword())) {
             throw new BadRequestException(message("auth.password.must.be.different"));
         }
 

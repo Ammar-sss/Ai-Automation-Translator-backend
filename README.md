@@ -66,6 +66,8 @@ The main settings are:
 | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | PostgreSQL connection used by the application. |
 | `FLYWAY_DB_URL`, `FLYWAY_DB_USERNAME`, `FLYWAY_DB_PASSWORD` | Optional dedicated Flyway connection; defaults to the `DB_*` connection. |
 | `JWT_SECRET`, `VERIFICATION_HMAC_SECRET` | Signing and verification-code secrets. Use strong, randomly generated values. |
+| `GOOGLE_OIDC_CLIENT_IDS` | Comma-separated allowlist of Google client IDs accepted in ID-token `aud` and `azp` claims. |
+| `GOOGLE_OIDC_JWK_SET_URI` | HTTPS Google signing-key endpoint; defaults to Google's published JWK set. |
 | `REDIS_URL` | Redis connection for the application. |
 | `CORS_ALLOWED_ORIGINS` | Comma-separated allowed browser origins. |
 | `ADMIN_USERNAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Initial administrator account settings. |
@@ -111,7 +113,7 @@ The API is available at `http://localhost:8080`; use `http://localhost:8080/actu
 
 ## API
 
-All application routes are under `/api/v1`. The eight authentication `POST` routes and `GET /actuator/health/**` are public. Other routes require `Authorization: Bearer <access-token>`. Admin and role-management routes additionally require the admin role. Most JSON responses use a `{ "statusCode", "message", "data" }` envelope; TTS routes return `audio/mpeg` bytes. Request and response DTOs are defined in the source; generated Swagger/OpenAPI documentation is not currently configured.
+All application routes are under `/api/v1`. Authentication `POST` routes are public except `/api/v1/auth/social/link`; `GET /actuator/health/**` is also public. Other routes require `Authorization: Bearer <access-token>`. Admin and role-management routes additionally require the admin role. Most JSON responses use a `{ "statusCode", "message", "data" }` envelope; machine-readable errors may also include `errorCode`. TTS routes return `audio/mpeg` bytes. Request and response DTOs are defined in the source; generated Swagger/OpenAPI documentation is not currently configured.
 
 | Method | Route | Purpose |
 |---|---|---|
@@ -123,6 +125,9 @@ All application routes are under `/api/v1`. The eight authentication `POST` rout
 | `POST` | `/api/v1/auth/resend-verification` | Resend an email verification code. |
 | `POST` | `/api/v1/auth/password/forgot` | Request a password-reset code by email. |
 | `POST` | `/api/v1/auth/password/reset` | Reset a password using the email and verification code. |
+| `POST` | `/api/v1/auth/social/nonce` | Issue a short-lived, one-use OIDC nonce for Google. |
+| `POST` | `/api/v1/auth/social` | Verify a Google ID token, register a new social account, or sign into a linked identity. |
+| `POST` | `/api/v1/auth/social/link` | Link a Google identity to the authenticated local account after ownership proof. |
 | `GET`, `PUT`, `DELETE` | `/api/v1/users/me` | Read, update, or delete the current user's account. |
 | `POST` | `/api/v1/users/me/password` | Change the authenticated user's password. |
 | `POST` | `/api/v1/translate` | Translate a word or expression. |
@@ -142,6 +147,39 @@ All application routes are under `/api/v1`. The eight authentication `POST` rout
 | `GET` | `/actuator/health` | Health status. |
 | `GET` | `/actuator/health/readiness` | Production readiness status, including database and Redis checks. |
 
+## Google social sign-in
+
+The API accepts Google **ID tokens**, verifies their signature using Google's published JWK set, and checks issuer, expiry, nonce, verified email, and an explicitly configured audience. It never trusts a client-supplied email or username. After successful verification, the API issues its existing service access/refresh-token session; Google tokens are not API credentials.
+
+Configure `GOOGLE_OIDC_CLIENT_IDS` with every Google client ID that can appear in the `aud` or `azp` claim for React and supported Flutter clients. These claims are checked independently: a native Android token can have the Web client as `aud` and Android client as `azp`. Use comma-separated values; the JWK URI normally needs no override. Production redirects and API calls must use HTTPS. Never put provider client secrets or the backend's signing secrets in a client app.
+
+In Google Cloud, configure the OAuth consent screen and the client types, authorized origins, redirect URIs, Android package names, and signing fingerprints used by each client. Request only `openid`, `email`, and `profile` when needed, and keep your privacy policy, account-deletion flow, and store data-safety answers accurate.
+
+### Client flow
+
+1. Request a challenge with `POST /api/v1/auth/social/nonce` and body `{"provider":"google"}`. The response has `data.nonce` and `data.expiresIn` (currently 300 seconds). Start Google's OpenID Connect sign-in with that nonce and minimal scopes. Public browser/desktop clients should use Google's authorization-code flow with PKCE; use the ID token returned by the flow and ensure its audience is allowlisted.
+2. Send `POST /api/v1/auth/social` with `{"provider":"google","idToken":"<google-id-token>","nonce":"<server-issued-nonce>"}`. The ID token's signed `nonce` claim must match the one-use server challenge. Never log the ID token. A successful response reuses `LoginResponse` and contains the service tokens and local profile, for example:
+
+   ```json
+   {
+     "statusCode": 200,
+     "message": "Login Successful",
+     "data": {
+       "token": "<service-access-token>",
+       "refreshToken": "<service-refresh-token>",
+       "user": {
+         "username": "Provider Display Name",
+         "email": "person@example.com"
+       }
+     }
+   }
+   ```
+
+3. In Flutter, parse `response.body` as JSON and read `body['data']['user']['username']` and `body['data']['user']['email']`; keep `data.token` and `data.refreshToken` in the app's existing secure session storage. Use the same `user` fields for React. A Google display name is optional, so the backend falls back to the verified email's local part for `username`. The server does not require the client to provide either value.
+4. If the verified email already belongs to an unlinked local account, the API returns HTTP `409` with `errorCode: "ACCOUNT_LINK_REQUIRED"`; it does not merge accounts by email. Ask the user to sign in to that existing account using its current method, get a **new** nonce, perform Google sign-in again, then call `POST /api/v1/auth/social/link` with the same `{provider,idToken,nonce}` body and `Authorization: Bearer <existing-service-access-token>`. The bearer token proves control of the local account and the Google token proves control of that identity; no automatic email-based merge occurs. Success returns the same session shape and preserves that account's data. The link route is authenticated and rate-limited.
+
+For supported Flutter Android/iOS clients, use the native Google SDK flow to obtain an ID token containing the requested nonce. For React browser clients, use Google's supported authorization-code flow with PKCE and a registered HTTPS redirect. Configure the resulting token's client ID in the backend allowlist and validate the returned ID token audience on a test build before release.
+
 ## Security and operational notes
 
 - The service is stateless and uses 15-minute access tokens and revocable refresh tokens with a 30-day lifetime.
@@ -149,7 +187,7 @@ All application routes are under `/api/v1`. The eight authentication `POST` rout
 - Vocabulary operations are scoped to the authenticated owner. Production limits include a 5,000-term per-user cap; request bodies are limited to 64 KiB.
 - Redis provides shared rate limits and AI quotas. Operations protected by Redis controls fail closed if Redis is unavailable; local caches and bulkheads are per instance.
 - Health endpoints are exposed; a public metrics dashboard is not configured.
-- Password reset is available by email verification code, and authenticated users can change their password at `POST /api/v1/users/me/password`. Account deletion is available at `DELETE /api/v1/users/me`.
+- Password reset is available by email verification code, and authenticated users can change their password at `POST /api/v1/users/me/password`. Account deletion is available at `DELETE /api/v1/users/me`; password accounts must provide their current password, while social-only accounts can delete through their authenticated session.
 - Translation and speech requests may send user-provided text to Google Gemini or ElevenLabs. Review those providers' data handling and your own privacy requirements before deployment.
 
 These controls do not establish production capacity. Benchmark the intended deployment environment before setting latency or throughput expectations.

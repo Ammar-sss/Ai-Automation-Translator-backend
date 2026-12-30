@@ -3,9 +3,13 @@ package com.just.AiAutomationTranslater.translatorservice.authuser.controller;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.LoginRequest;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.LoginResponse;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.RegisterRequest;
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.SocialLoginRequest;
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.SocialNonceResponse;
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.UserDTO;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.EmailVerificationService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.AuthService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.PasswordManagementService;
+import com.just.AiAutomationTranslater.translatorservice.security.CurrentUser;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.RefreshTokenService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,6 +28,7 @@ import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import java.util.Locale;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -45,6 +50,9 @@ class AuthControllerTest {
 
     @Mock
     private PasswordManagementService passwordManagementService;
+
+    @Mock
+    private CurrentUser currentUser;
 
     @Spy
     private ResourceBundleMessageSource messageSource = messageSource();
@@ -108,6 +116,77 @@ class AuthControllerTest {
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.message").value("تم تسجيل الدخول بنجاح"));
+    }
+
+    @Test
+    void socialNonce_whenProviderIsValid_returnsChallengeAndExpiry() throws Exception {
+        given(authService.issueSocialNonce("google"))
+                .willReturn(new SocialNonceResponse("server-nonce", 300));
+
+        mockMvc.perform(post("/api/v1/auth/social/nonce")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"provider":"google"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.nonce").value("server-nonce"))
+                .andExpect(jsonPath("$.data.expiresIn").value(300));
+
+        verify(authService).issueSocialNonce("google");
+    }
+
+    @Test
+    void socialLogin_whenSuccessful_returnsSessionAndUserNameAndEmail() throws Exception {
+        LoginResponse loginResponse = new LoginResponse();
+        loginResponse.setToken("service-access-token");
+        loginResponse.setRefreshToken("service-refresh-token");
+        loginResponse.setUser(new UserDTO(42L, "Verified Name", "verified@example.com", true));
+        given(authService.socialLogin(any(SocialLoginRequest.class))).willReturn(loginResponse);
+
+        mockMvc.perform(post("/api/v1/auth/social")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"provider":"google","idToken":"provider-id-token","nonce":"server-nonce"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.token").value("service-access-token"))
+                .andExpect(jsonPath("$.data.user.username").value("Verified Name"))
+                .andExpect(jsonPath("$.data.user.email").value("verified@example.com"));
+
+        verify(authService).socialLogin(any(SocialLoginRequest.class));
+    }
+
+    @Test
+    void socialLogin_whenTokenIsMissing_returnsBadRequestWithoutCallingService() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/social")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"provider":"google","nonce":"server-nonce"}
+                                """))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(authService);
+    }
+
+    @Test
+    void socialLink_whenAuthenticated_returnsExistingSessionAndProfile() throws Exception {
+        LoginResponse loginResponse = new LoginResponse();
+        loginResponse.setToken("linked-access-token");
+        loginResponse.setRefreshToken("linked-refresh-token");
+        loginResponse.setUser(new UserDTO(42L, "Existing User", "existing@example.com", true));
+        given(currentUser.getId()).willReturn(42L);
+        given(authService.linkSocialIdentity(eq(42L), any(SocialLoginRequest.class))).willReturn(loginResponse);
+
+        mockMvc.perform(post("/api/v1/auth/social/link")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"provider":"google","idToken":"provider-id-token","nonce":"server-nonce"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.user.username").value("Existing User"))
+                .andExpect(jsonPath("$.data.user.email").value("existing@example.com"));
+
+        verify(authService).linkSocialIdentity(eq(42L), any(SocialLoginRequest.class));
     }
 
     @Test

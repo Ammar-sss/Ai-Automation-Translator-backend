@@ -2,6 +2,7 @@ package com.just.AiAutomationTranslater.translatorservice.security.ratelimit;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.just.AiAutomationTranslater.translatorservice.common.security.AuthUserId;
+import com.just.AiAutomationTranslater.translatorservice.common.web.ApiPaths;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.RateLimitUnavailableException;
 import com.just.AiAutomationTranslater.translatorservice.common.web.ApiErrorResponseFactory;
 import org.junit.jupiter.api.AfterEach;
@@ -105,6 +106,30 @@ class RateLimitFilterTest {
         verify(redisRateLimiter).consumeToken(
                 org.mockito.ArgumentMatchers.contains("hour:password-change:user:42"),
                 eq(3), eq(Duration.ofHours(1)));
+    }
+
+    @Test
+    void socialIdentityLinkUsesAuthenticatedUserRateLimitAndIsNotPublic() throws Exception {
+        RedisRateLimiter redisRateLimiter = mock(RedisRateLimiter.class);
+        given(redisRateLimiter.consumeToken(anyString(), eq(5), eq(Duration.ofMinutes(1))))
+                .willReturn(new RedisRateLimiter.Consumption(true, 4, 0));
+        RateLimitFilter filter = rateLimitFilter(redisRateLimiter);
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated((AuthUserId) () -> 42L, null, List.of()));
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setMethod("POST");
+        request.setServletPath("/api/v1/auth/social/link");
+        request.setRemoteAddr("192.0.2.9");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(request, response, new MockFilterChain());
+
+        verify(redisRateLimiter).consumeToken(
+                org.mockito.ArgumentMatchers.contains("minute:social-link:user:42"),
+                eq(5), eq(Duration.ofMinutes(1)));
+        org.assertj.core.api.Assertions.assertThat(ApiPaths.Auth.PUBLIC_POST_PATHS)
+                .contains(ApiPaths.Auth.SOCIAL, ApiPaths.Auth.SOCIAL_NONCE)
+                .doesNotContain(ApiPaths.Auth.SOCIAL_LINK);
     }
 
     @Test

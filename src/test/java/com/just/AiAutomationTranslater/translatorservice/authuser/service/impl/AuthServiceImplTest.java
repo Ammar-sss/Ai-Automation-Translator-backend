@@ -4,13 +4,17 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.dto.*;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.RefreshToken;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.VerificationToken;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.UserIdentity;
 import com.just.AiAutomationTranslater.translatorservice.authuser.event.VerificationEmailEvent;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserIdentityRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.VerificationTokenRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.EmailVerificationService;
+import com.just.AiAutomationTranslater.translatorservice.authuser.service.OAuthTokenVerifier;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.RefreshTokenService;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.BadRequestException;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.AccountLinkRequiredException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.ConflictException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
@@ -90,6 +94,15 @@ class AuthServiceImplTest {
     private RefreshTokenService refreshTokenService;
 
     @Mock
+    private UserIdentityRepository userIdentityRepository;
+
+    @Mock
+    private OAuthTokenVerifier oauthTokenVerifier;
+
+    @Mock
+    private OAuthNonceService oauthNonceService;
+
+    @Mock
     private ModelMapper modelMapper;
 
     @Mock
@@ -112,6 +125,9 @@ class AuthServiceImplTest {
 
     @Captor
     private ArgumentCaptor<RefreshToken> refreshTokenCaptor;
+
+    @Captor
+    private ArgumentCaptor<UserIdentity> userIdentityCaptor;
 
     private User testUser;
     private Role userRole;
@@ -186,6 +202,225 @@ class AuthServiceImplTest {
     }
 
     @Nested
+    @DisplayName("socialLogin() Tests")
+    class SocialLoginTests {
+
+        @Test
+        void socialLogin_newVerifiedIdentityCreatesPasswordlessUserAndSession() {
+            VerifiedOAuthIdentity verified = new VerifiedOAuthIdentity(
+                    "google", "https://accounts.google.com", "google-subject", "new@example.com", "New User");
+            SocialLoginRequest request = new SocialLoginRequest();
+            request.setProvider("google");
+            request.setIdToken("provider-id-token");
+            request.setNonce("server-nonce");
+            LoginResponse expected = new LoginResponse();
+            given(oauthTokenVerifier.verify("google", "provider-id-token", "server-nonce")).willReturn(verified);
+            given(userIdentityRepository.findByIssuerAndSubject(verified.issuer(), verified.subject()))
+                    .willReturn(Optional.empty());
+            given(userRepository.findByEmail(verified.email())).willReturn(Optional.empty());
+            given(roleRepository.findByRoleName("USER")).willReturn(Optional.of(userRole));
+            given(userRepository.save(any(User.class))).willAnswer(invocation -> invocation.getArgument(0));
+            given(userIdentityRepository.save(any(UserIdentity.class)))
+                    .willAnswer(invocation -> invocation.getArgument(0));
+            given(refreshTokenService.createSession(any(User.class))).willReturn(expected);
+
+            LoginResponse response = authService.socialLogin(request);
+
+            assertThat(response).isSameAs(expected);
+            ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
+            verify(userRepository).save(userCaptor.capture());
+            User newUser = userCaptor.getValue();
+            assertThat(newUser.getUsername()).isEqualTo("New User");
+            assertThat(newUser.getEmail()).isEqualTo("new@example.com");
+            assertThat(newUser.getPassword()).isNull();
+            assertThat(newUser.isEmailVerified()).isTrue();
+            verify(userIdentityRepository).save(userIdentityCaptor.capture());
+            assertThat(userIdentityCaptor.getValue().getUser()).isSameAs(newUser);
+            assertThat(userIdentityCaptor.getValue().getIssuer()).isEqualTo(verified.issuer());
+            assertThat(userIdentityCaptor.getValue().getSubject()).isEqualTo(verified.subject());
+            verify(oauthNonceService).consume("google", "server-nonce");
+            verify(refreshTokenService).createSession(newUser);
+        }
+
+        @Test
+        void socialLogin_knownIdentityUsesExistingUserWithoutChangingAccountData() {
+            VerifiedOAuthIdentity verified = new VerifiedOAuthIdentity(
+                    "google", "https://accounts.google.com", "google-subject", "google@example.com", null);
+            SocialLoginRequest request = new SocialLoginRequest();
+            request.setProvider("google");
+            request.setIdToken("provider-id-token");
+            request.setNonce("server-nonce");
+            User existingUser = User.builder()
+                    .id(22L)
+                    .username("Original Name")
+                    .email("original@example.com")
+                    .password("existing-password-hash")
+                    .enabled(true)
+                    .emailVerified(true)
+                    .roles(new HashSet<>(Set.of(userRole)))
+                    .build();
+            UserIdentity existingIdentity = UserIdentity.builder()
+                    .user(existingUser)
+                    .issuer(verified.issuer())
+                    .subject(verified.subject())
+                    .build();
+            LoginResponse expected = new LoginResponse();
+            given(oauthTokenVerifier.verify("google", "provider-id-token", "server-nonce")).willReturn(verified);
+            given(userIdentityRepository.findByIssuerAndSubject(verified.issuer(), verified.subject()))
+                    .willReturn(Optional.of(existingIdentity));
+            given(refreshTokenService.createSession(existingUser)).willReturn(expected);
+
+            LoginResponse response = authService.socialLogin(request);
+
+            assertThat(response).isSameAs(expected);
+            assertThat(existingUser.getUsername()).isEqualTo("Original Name");
+            assertThat(existingUser.getEmail()).isEqualTo("original@example.com");
+            verify(userRepository, never()).save(any(User.class));
+            verify(userIdentityRepository, never()).save(any(UserIdentity.class));
+            verify(refreshTokenService).createSession(existingUser);
+        }
+
+        @Test
+        void socialLogin_matchingUnlinkedEmailReturnsConflictWithoutCreatingUser() {
+            VerifiedOAuthIdentity verified = new VerifiedOAuthIdentity(
+                    "google", "https://accounts.google.com", "unlinked-subject", testEmail, "New Name");
+            SocialLoginRequest request = new SocialLoginRequest();
+            request.setProvider("google");
+            request.setIdToken("provider-id-token");
+            request.setNonce("server-nonce");
+            given(oauthTokenVerifier.verify("google", "provider-id-token", "server-nonce")).willReturn(verified);
+            given(userIdentityRepository.findByIssuerAndSubject(verified.issuer(), verified.subject()))
+                    .willReturn(Optional.empty());
+            given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
+
+            assertThatThrownBy(() -> authService.socialLogin(request))
+                    .isInstanceOf(AccountLinkRequiredException.class)
+                    .hasMessage("This email belongs to an existing account. Sign in to that account, then link this provider.");
+
+            verify(userRepository, never()).save(any(User.class));
+            verify(userIdentityRepository, never()).save(any(UserIdentity.class));
+            verify(refreshTokenService, never()).createSession(any(User.class));
+        }
+    }
+
+    @Nested
+    @DisplayName("linkSocialIdentity() Tests")
+    class SocialIdentityLinkTests {
+
+        @Test
+        void linkSocialIdentity_verifiedOwnerMatchesEmailLinksIdentityAndReturnsSession() {
+            VerifiedOAuthIdentity verified = new VerifiedOAuthIdentity(
+                    "google", "https://accounts.google.com", "google-link-subject", testEmail, "Original Name");
+            SocialLoginRequest request = new SocialLoginRequest();
+            request.setProvider("google");
+            request.setIdToken("provider-id-token");
+            request.setNonce("server-nonce");
+            LoginResponse expected = new LoginResponse();
+            given(oauthTokenVerifier.verify("google", "provider-id-token", "server-nonce")).willReturn(verified);
+            given(userRepository.findByIdForUpdate(1L)).willReturn(Optional.of(testUser));
+            given(userIdentityRepository.findByIssuerAndSubject(verified.issuer(), verified.subject()))
+                    .willReturn(Optional.empty());
+            given(userIdentityRepository.save(any(UserIdentity.class)))
+                    .willAnswer(invocation -> invocation.getArgument(0));
+            given(refreshTokenService.createSession(testUser)).willReturn(expected);
+
+            LoginResponse response = authService.linkSocialIdentity(1L, request);
+
+            assertThat(response).isSameAs(expected);
+            verify(oauthNonceService).consume("google", "server-nonce");
+            verify(userIdentityRepository).save(userIdentityCaptor.capture());
+            assertThat(userIdentityCaptor.getValue().getUser()).isSameAs(testUser);
+            assertThat(userIdentityCaptor.getValue().getIssuer()).isEqualTo(verified.issuer());
+            assertThat(userIdentityCaptor.getValue().getSubject()).isEqualTo(verified.subject());
+            verify(refreshTokenService).createSession(testUser);
+        }
+
+        @Test
+        void linkSocialIdentity_authenticatedUserCanLinkDifferentGoogleEmail() {
+            VerifiedOAuthIdentity verified = new VerifiedOAuthIdentity(
+                    "google", "https://accounts.google.com", "google-link-subject", "other@example.com", null);
+            SocialLoginRequest request = new SocialLoginRequest();
+            request.setProvider("google");
+            request.setIdToken("provider-id-token");
+            request.setNonce("server-nonce");
+            given(oauthTokenVerifier.verify("google", "provider-id-token", "server-nonce")).willReturn(verified);
+            given(userRepository.findByIdForUpdate(1L)).willReturn(Optional.of(testUser));
+            given(userIdentityRepository.findByIssuerAndSubject(verified.issuer(), verified.subject()))
+                    .willReturn(Optional.empty());
+
+            given(userIdentityRepository.save(any(UserIdentity.class)))
+                    .willAnswer(invocation -> invocation.getArgument(0));
+            LoginResponse expected = new LoginResponse();
+            given(refreshTokenService.createSession(testUser)).willReturn(expected);
+
+            assertThat(authService.linkSocialIdentity(1L, request)).isSameAs(expected);
+            verify(userIdentityRepository).save(any(UserIdentity.class));
+            verify(refreshTokenService).createSession(testUser);
+        }
+
+        @Test
+        void linkSocialIdentity_whenDisabledAccountRejectsLink() {
+            User disabledUser = User.builder()
+                    .id(1L)
+                    .username("testuser")
+                    .email(testEmail)
+                    .password("encoded-password")
+                    .enabled(false)
+                    .emailVerified(true)
+                    .roles(new HashSet<>(Set.of(userRole)))
+                    .build();
+            VerifiedOAuthIdentity verified = new VerifiedOAuthIdentity(
+                    "google", "https://accounts.google.com", "google-link-subject", testEmail, "Test User");
+            SocialLoginRequest request = new SocialLoginRequest();
+            request.setProvider("google");
+            request.setIdToken("provider-id-token");
+            request.setNonce("server-nonce");
+            given(oauthTokenVerifier.verify("google", "provider-id-token", "server-nonce")).willReturn(verified);
+            given(userRepository.findByIdForUpdate(1L)).willReturn(Optional.of(disabledUser));
+
+            assertThatThrownBy(() -> authService.linkSocialIdentity(1L, request))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Your account is disabled");
+
+            verify(userIdentityRepository, never()).save(any(UserIdentity.class));
+            verify(refreshTokenService, never()).createSession(any(User.class));
+        }
+
+        @Test
+        void linkSocialIdentity_whenIdentityBelongsToAnotherUserRejectsLink() {
+            User otherUser = User.builder()
+                    .id(2L)
+                    .username("other")
+                    .email(testEmail)
+                    .enabled(true)
+                    .emailVerified(true)
+                    .build();
+            VerifiedOAuthIdentity verified = new VerifiedOAuthIdentity(
+                    "google", "https://accounts.google.com", "linked-subject", testEmail, "Test User");
+            SocialLoginRequest request = new SocialLoginRequest();
+            request.setProvider("google");
+            request.setIdToken("provider-id-token");
+            request.setNonce("server-nonce");
+            UserIdentity existingIdentity = UserIdentity.builder()
+                    .user(otherUser)
+                    .issuer(verified.issuer())
+                    .subject(verified.subject())
+                    .build();
+            given(oauthTokenVerifier.verify("google", "provider-id-token", "server-nonce")).willReturn(verified);
+            given(userRepository.findByIdForUpdate(1L)).willReturn(Optional.of(testUser));
+            given(userIdentityRepository.findByIssuerAndSubject(verified.issuer(), verified.subject()))
+                    .willReturn(Optional.of(existingIdentity));
+
+            assertThatThrownBy(() -> authService.linkSocialIdentity(1L, request))
+                    .isInstanceOf(ConflictException.class)
+                    .hasMessage("This provider identity is already linked to another account.");
+
+            verify(userIdentityRepository, never()).save(any(UserIdentity.class));
+            verify(refreshTokenService, never()).createSession(any(User.class));
+        }
+    }
+
+    @Nested
     @DisplayName("login() Tests")
     class LoginTests {
 
@@ -227,6 +462,29 @@ class AuthServiceImplTest {
             verify(passwordEncoder).matches(testPassword, "dummy-password-hash");
             verifyNoMoreInteractions(userRepository, passwordEncoder, refreshTokenService,
                     refreshTokenRepository, modelMapper);
+        }
+
+        @Test
+        @DisplayName("login_whenUserHasNoLocalPassword_usesDummyHashAndRejectsCredentials")
+        void login_whenUserHasNoLocalPassword_usesDummyHashAndRejectsCredentials() {
+            User socialOnlyUser = User.builder()
+                    .id(2L)
+                    .username("social-user")
+                    .email(testEmail)
+                    .password(null)
+                    .enabled(true)
+                    .emailVerified(true)
+                    .roles(new HashSet<>(Set.of(userRole)))
+                    .build();
+            given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.of(socialOnlyUser));
+
+            assertThatThrownBy(() -> authService.login(validLoginRequest))
+                    .isInstanceOf(UnauthorizedAccessException.class)
+                    .hasMessage("Invalid email or password");
+
+            verify(passwordEncoder).matches(testPassword, "dummy-password-hash");
+            verify(userRepository, never()).recordSuccessfulLogin(anyLong(), any(Instant.class));
+            verify(refreshTokenService, never()).createSession(any(User.class));
         }
 
         @Test

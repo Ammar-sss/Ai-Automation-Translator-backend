@@ -170,6 +170,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
                     3, Duration.ofHours(1));
         }
 
+        if (path.equals(ApiPaths.Auth.SOCIAL_LINK) && request.getMethod().equals("POST")) {
+            return new RateLimitSpec(
+                    KEY_PREFIX + "minute:social-link:" + getRateLimitUserKey(request),
+                    5, Duration.ofMinutes(1));
+        }
+
         if (isDataRoute(path)) {
             boolean read = request.getMethod().equals("GET") || request.getMethod().equals("HEAD");
             return new RateLimitSpec(
