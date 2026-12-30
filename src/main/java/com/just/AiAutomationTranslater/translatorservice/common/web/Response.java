@@ -11,6 +11,7 @@ public class Response<T> {
 
     private int statusCode;
     private String message;
+    private String errorCode;
     private T data;
 
     public static <T> Response<T> of(int statusCode, String message, T data) {
@@ -31,5 +32,13 @@ public class Response<T> {
 
     public static Response<Void> message(int statusCode, String message) {
         return of(statusCode, message, null);
+    }
+
+    public static Response<Void> error(int statusCode, String errorCode, String message) {
+        return Response.<Void>builder()
+                .statusCode(statusCode)
+                .errorCode(errorCode)
+                .message(message)
+                .build();
     }
 }

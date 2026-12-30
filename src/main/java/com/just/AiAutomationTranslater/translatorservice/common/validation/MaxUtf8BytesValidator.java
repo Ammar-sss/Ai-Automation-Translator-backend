@@ -16,7 +16,7 @@ public class MaxUtf8BytesValidator implements ConstraintValidator<MaxUtf8Bytes, 
 
     @Override
     public boolean isValid(CharSequence value, ConstraintValidatorContext context) {
-        // null is handled by @NotBlank
+        // Null values are allowed; required fields should also use @NotBlank.
         return value == null
                 || value.toString().getBytes(StandardCharsets.UTF_8).length <= max;
     }

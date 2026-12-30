@@ -2,8 +2,10 @@ package com.just.AiAutomationTranslater.translatorservice.persistence;
 
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.RefreshToken;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.UserIdentity;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserIdentityRepository;
 import com.just.AiAutomationTranslater.translatorservice.common.language.Language;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.Term;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.repository.TermRepository;
@@ -35,6 +37,9 @@ class RepositoryJpaTest {
 
     @Autowired
     private UserRepository userRepository;
+
+    @Autowired
+    private UserIdentityRepository userIdentityRepository;
 
     @Autowired
     private RefreshTokenRepository refreshTokenRepository;
@@ -120,6 +125,52 @@ class RepositoryJpaTest {
                         .emailVerified(true)
                         .build()))
                 .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
+
+    @Test
+    @DisplayName("A user can have multiple provider identities and provider subjects are unique")
+    void providerIdentitiesAreUniqueAndCanShareAUser() {
+        User owner = saveUser("identity-owner");
+        User other = saveUser("identity-other");
+        userIdentityRepository.saveAndFlush(UserIdentity.builder()
+                .user(owner)
+                .issuer("HTTPS://accounts.google.com")
+                .subject("google-subject")
+                .build());
+        userIdentityRepository.saveAndFlush(UserIdentity.builder()
+                .user(owner)
+                .issuer("HTTPS://accounts.google.com")
+                .subject("google-subject-2")
+                .build());
+
+        assertThat(userIdentityRepository.findAllByUser_Id(owner.getId())).hasSize(2);
+        assertThat(userIdentityRepository.findByIssuerAndSubject(
+                "https://accounts.google.com", "google-subject")).isPresent();
+        assertThatThrownBy(() -> userIdentityRepository.saveAndFlush(UserIdentity.builder()
+                        .user(other)
+                        .issuer("https://accounts.google.com")
+                        .subject("google-subject")
+                        .build()))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
+
+    @Test
+    @DisplayName("User persistence permits an account without a local password")
+    void passwordlessUserCanBePersisted() {
+        User socialOnlyUser = userRepository.saveAndFlush(User.builder()
+                .username("passwordless")
+                .email("passwordless-" + UUID.randomUUID() + "@example.invalid")
+                .password(null)
+                .enabled(true)
+                .emailVerified(true)
+                .build());
+        entityManager.clear();
+
+        assertThat(userRepository.findById(socialOnlyUser.getId()))
+                .isPresent()
+                .get()
+                .extracting(User::getPassword)
+                .isNull();
     }
 
     @Test

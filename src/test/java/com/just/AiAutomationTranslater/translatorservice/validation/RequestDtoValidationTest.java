@@ -2,6 +2,8 @@ package com.just.AiAutomationTranslater.translatorservice.validation;
 
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.RegisterRequest;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.DeleteMyAccountRequest;
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.SocialLoginRequest;
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.SocialNonceRequest;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.VerifyEmailRequest;
 import com.just.AiAutomationTranslater.translatorservice.authuser.role.dto.RoleDTO;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.dto.SaveTermRequest;
@@ -79,14 +81,30 @@ class RequestDtoValidationTest {
     }
 
     @Test
-    void accountDeletionPasswordMustBePresentAndWithinBcryptByteLimit() {
+    void accountDeletionPasswordIsOptionalButBoundedWhenProvided() {
+        DeleteMyAccountRequest missingPassword = deletionRequest(null);
         DeleteMyAccountRequest blankPassword = deletionRequest(" ");
         DeleteMyAccountRequest oversizedPassword = deletionRequest("A".repeat(73));
 
-        assertThat(validator.validate(blankPassword))
-                .anySatisfy(violation -> assertThat(violation.getPropertyPath().toString()).isEqualTo("password"));
+        assertThat(validator.validate(missingPassword)).isEmpty();
+        assertThat(validator.validate(blankPassword)).isEmpty();
         assertThat(validator.validate(oversizedPassword))
                 .anySatisfy(violation -> assertThat(violation.getPropertyPath().toString()).isEqualTo("password"));
+    }
+
+    @Test
+    void socialAuthAcceptsOnlyGoogleProvider() {
+        SocialNonceRequest nonceRequest = new SocialNonceRequest();
+        nonceRequest.setProvider("apple");
+        SocialLoginRequest loginRequest = new SocialLoginRequest();
+        loginRequest.setProvider("apple");
+        loginRequest.setIdToken("provider-token");
+        loginRequest.setNonce("server-nonce");
+
+        assertThat(validator.validate(nonceRequest))
+                .anySatisfy(violation -> assertThat(violation.getPropertyPath().toString()).isEqualTo("provider"));
+        assertThat(validator.validate(loginRequest))
+                .anySatisfy(violation -> assertThat(violation.getPropertyPath().toString()).isEqualTo("provider"));
     }
 
     private DeleteMyAccountRequest deletionRequest(String password) {

@@ -4,14 +4,21 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.dto.LoginReque
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.LoginResponse;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.RegisterRequest;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.ResendVerificationRequest;
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.SocialLoginRequest;
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.SocialNonceResponse;
+import com.just.AiAutomationTranslater.translatorservice.authuser.dto.VerifiedOAuthIdentity;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.UserIdentity;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserIdentityRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.security.PasswordPolicy;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.AuthService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.EmailVerificationService;
+import com.just.AiAutomationTranslater.translatorservice.authuser.service.OAuthTokenVerifier;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.RefreshTokenService;
 import com.just.AiAutomationTranslater.translatorservice.common.EmailNormalizer;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.ConflictException;
+import com.just.AiAutomationTranslater.translatorservice.exceptions.AccountLinkRequiredException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.NotFoundException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
 import com.just.AiAutomationTranslater.translatorservice.authuser.role.entity.Role;
@@ -45,6 +52,9 @@ public class AuthServiceImpl implements AuthService {
     private final PasswordEncoder passwordEncoder;
     private final EmailVerificationService emailVerificationService;
     private final RefreshTokenService refreshTokenService;
+    private final UserIdentityRepository userIdentityRepository;
+    private final OAuthTokenVerifier oauthTokenVerifier;
+    private final OAuthNonceService oauthNonceService;
     private final TransactionTemplate transactionTemplate;
     private final MessageSource messageSource;
 
@@ -83,8 +93,11 @@ public class AuthServiceImpl implements AuthService {
         }
         boolean locked = user.getLockUntil() != null;
 
-        // Always pay the hashing cost, locked or not
-        boolean passwordOk = passwordEncoder.matches(rawPassword, user.getPassword());
+        // Always pay the hashing cost, including for social-only accounts.
+        String encodedPassword = user.getPassword();
+        boolean passwordOk = passwordEncoder.matches(
+                rawPassword, encodedPassword == null ? dummyPasswordHash : encodedPassword)
+                && encodedPassword != null;
 
         if (locked) {
             throw new UnauthorizedAccessException(message(
@@ -126,6 +139,40 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public SocialNonceResponse issueSocialNonce(String provider) {
+        return new SocialNonceResponse(
+                oauthNonceService.issue(provider), OAuthNonceService.NONCE_TTL_SECONDS);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public LoginResponse socialLogin(SocialLoginRequest request) {
+        var verifiedIdentity = oauthTokenVerifier.verify(
+                request.getProvider(), request.getIdToken(), request.getNonce());
+        oauthNonceService.consume(verifiedIdentity.provider(), request.getNonce());
+
+        try {
+            return transactionTemplate.execute(_ -> resolveSocialIdentity(verifiedIdentity));
+        } catch (DataIntegrityViolationException exception) {
+            return transactionTemplate.execute(_ -> recoverSocialIdentityRace(verifiedIdentity, exception));
+        }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public LoginResponse linkSocialIdentity(Long currentUserId, SocialLoginRequest request) {
+        VerifiedOAuthIdentity verifiedIdentity = oauthTokenVerifier.verify(
+                request.getProvider(), request.getIdToken(), request.getNonce());
+        oauthNonceService.consume(verifiedIdentity.provider(), request.getNonce());
+        try {
+            return transactionTemplate.execute(_ -> linkIdentityInTransaction(currentUserId, verifiedIdentity));
+        } catch (DataIntegrityViolationException exception) {
+            return transactionTemplate.execute(_ -> recoverSocialLinkRace(currentUserId, verifiedIdentity, exception));
+        }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void register(RegisterRequest registerRequest) {
         PasswordPolicy.validate(registerRequest.getPassword());
         String encodedPassword = passwordEncoder.encode(registerRequest.getPassword()); // slow, no connection held
@@ -140,6 +187,124 @@ public class AuthServiceImpl implements AuthService {
             }
             throw new ConflictException(message("auth.email.already.registered"));
         }
+    }
+
+    private LoginResponse resolveSocialIdentity(
+            com.just.AiAutomationTranslater.translatorservice.authuser.dto.VerifiedOAuthIdentity identity) {
+        Optional<UserIdentity> existingIdentity = userIdentityRepository
+                .findByIssuerAndSubject(identity.issuer(), identity.subject());
+        if (existingIdentity.isPresent()) {
+            return createSocialSession(existingIdentity.get().getUser());
+        }
+
+        String normalizedEmail = EmailNormalizer.normalize(identity.email());
+        if (userRepository.findByEmail(normalizedEmail).isPresent()) {
+            throw new AccountLinkRequiredException(message("auth.social.account.link.required"));
+        }
+
+        Role role = roleRepository.findByRoleName(RoleNames.USER)
+                .orElseThrow(() -> new NotFoundException(message("auth.default.role.not.found")));
+        User newUser = User.builder()
+                .username(socialUsername(identity, normalizedEmail))
+                .email(normalizedEmail)
+                .password(null)
+                .roles(new HashSet<>(Set.of(role)))
+                .enabled(true)
+                .emailVerified(true)
+                .build();
+        User savedUser = userRepository.save(newUser);
+        userIdentityRepository.save(UserIdentity.builder()
+                .user(savedUser)
+                .issuer(identity.issuer())
+                .subject(identity.subject())
+                .build());
+        return createSocialSession(savedUser);
+    }
+
+    private LoginResponse recoverSocialIdentityRace(
+            com.just.AiAutomationTranslater.translatorservice.authuser.dto.VerifiedOAuthIdentity identity,
+            DataIntegrityViolationException exception) {
+        Optional<UserIdentity> existingIdentity = userIdentityRepository
+                .findByIssuerAndSubject(identity.issuer(), identity.subject());
+        if (existingIdentity.isPresent()) {
+            return createSocialSession(existingIdentity.get().getUser());
+        }
+        String normalizedEmail = EmailNormalizer.normalize(identity.email());
+        if (userRepository.findByEmail(normalizedEmail).isPresent()) {
+            throw new AccountLinkRequiredException(message("auth.social.account.link.required"));
+        }
+        throw exception;
+    }
+
+    private LoginResponse createSocialSession(User user) {
+        if (!user.isEnabled()) {
+            throw new UnauthorizedAccessException(message("auth.account.disabled"));
+        }
+        if (!user.isEmailVerified()) {
+            throw new UnauthorizedAccessException(message("auth.email.verification.required"));
+        }
+        return refreshTokenService.createSession(user);
+    }
+
+    private LoginResponse linkIdentityInTransaction(Long userId, VerifiedOAuthIdentity identity) {
+        User user = userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new NotFoundException(message("user.not.found")));
+        ensureAccountCanReceiveSocialSession(user);
+
+        Optional<UserIdentity> existingIdentity = userIdentityRepository
+                .findByIssuerAndSubject(identity.issuer(), identity.subject());
+        if (existingIdentity.isPresent()) {
+            if (Objects.equals(existingIdentity.get().getUser().getId(), userId)) {
+                return refreshTokenService.createSession(user);
+            }
+            throw new ConflictException(message("auth.social.identity.already.linked"));
+        }
+
+        userIdentityRepository.save(UserIdentity.builder()
+                .user(user)
+                .issuer(identity.issuer())
+                .subject(identity.subject())
+                .build());
+        return refreshTokenService.createSession(user);
+    }
+
+    private LoginResponse recoverSocialLinkRace(
+            Long userId, VerifiedOAuthIdentity identity, DataIntegrityViolationException exception) {
+        Optional<UserIdentity> existingIdentity = userIdentityRepository
+                .findByIssuerAndSubject(identity.issuer(), identity.subject());
+        if (existingIdentity.isPresent()) {
+            if (Objects.equals(existingIdentity.get().getUser().getId(), userId)) {
+                User user = existingIdentity.get().getUser();
+                ensureAccountCanReceiveSocialSession(user);
+                return refreshTokenService.createSession(user);
+            }
+            throw new ConflictException(message("auth.social.identity.already.linked"));
+        }
+        throw exception;
+    }
+
+    private void ensureAccountCanReceiveSocialSession(User user) {
+        if (!user.isEnabled()) {
+            throw new UnauthorizedAccessException(message("auth.account.disabled"));
+        }
+        if (!user.isEmailVerified()) {
+            throw new UnauthorizedAccessException(message("auth.email.verification.required"));
+        }
+    }
+
+    private String socialUsername(
+            com.just.AiAutomationTranslater.translatorservice.authuser.dto.VerifiedOAuthIdentity identity,
+            String email) {
+        String candidate = identity.name();
+        if (candidate == null || candidate.isBlank()) {
+            candidate = email.substring(0, email.indexOf('@'));
+        }
+        candidate = candidate.trim().replaceAll("[^\\p{L}\\p{M}\\p{N} _'-]", "_");
+        if (candidate.isBlank()) {
+            candidate = "user";
+        }
+        int end = candidate.offsetByCodePoints(0, Math.min(50, candidate.codePointCount(0, candidate.length())));
+        return candidate.substring(0, end);
     }
 
     private boolean isEmailUniquenessViolation(DataIntegrityViolationException exception) {

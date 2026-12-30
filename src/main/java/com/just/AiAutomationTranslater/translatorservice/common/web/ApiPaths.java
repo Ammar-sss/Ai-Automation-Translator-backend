@@ -24,6 +24,9 @@ public final class ApiPaths {
         public static final String RESEND_VERIFICATION_PATH = "/resend-verification";
         public static final String PASSWORD_FORGOT_PATH = "/password/forgot";
         public static final String PASSWORD_RESET_PATH = "/password/reset";
+        public static final String SOCIAL_NONCE_PATH = "/social/nonce";
+        public static final String SOCIAL_PATH = "/social";
+        public static final String SOCIAL_LINK_PATH = "/social/link";
         public static final String LOGIN = BASE + LOGIN_PATH;
         public static final String REGISTER = BASE + REGISTER_PATH;
         public static final String REFRESH = BASE + REFRESH_PATH;
@@ -32,6 +35,9 @@ public final class ApiPaths {
         public static final String RESEND_VERIFICATION = BASE + RESEND_VERIFICATION_PATH;
         public static final String PASSWORD_FORGOT = BASE + PASSWORD_FORGOT_PATH;
         public static final String PASSWORD_RESET = BASE + PASSWORD_RESET_PATH;
+        public static final String SOCIAL_NONCE = BASE + SOCIAL_NONCE_PATH;
+        public static final String SOCIAL = BASE + SOCIAL_PATH;
+        public static final String SOCIAL_LINK = BASE + SOCIAL_LINK_PATH;
         public static final Set<String> PUBLIC_POST_PATHS = Set.of(
                 LOGIN,
                 REGISTER,
@@ -40,7 +46,9 @@ public final class ApiPaths {
                 VERIFY_EMAIL,
                 RESEND_VERIFICATION,
                 PASSWORD_FORGOT,
-                PASSWORD_RESET);
+                PASSWORD_RESET,
+                SOCIAL_NONCE,
+                SOCIAL);
 
         private Auth() {
         }

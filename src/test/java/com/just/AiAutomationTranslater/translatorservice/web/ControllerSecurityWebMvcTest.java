@@ -23,6 +23,7 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.role.controlle
 import com.just.AiAutomationTranslater.translatorservice.authuser.role.dto.RoleDTO;
 import com.just.AiAutomationTranslater.translatorservice.authuser.role.service.impl.RoleServiceImpl;
 import com.just.AiAutomationTranslater.translatorservice.security.AuthFilter;
+import com.just.AiAutomationTranslater.translatorservice.security.CurrentUser;
 import com.just.AiAutomationTranslater.translatorservice.security.ratelimit.ConcurrencyBulkheadFilter;
 import com.just.AiAutomationTranslater.translatorservice.security.CustomAccessDenialHandler;
 import com.just.AiAutomationTranslater.translatorservice.security.CustomAuthenticationEntryPoint;
@@ -114,6 +115,9 @@ class ControllerSecurityWebMvcTest {
     private UserService userService;
 
     @MockitoBean
+    private CurrentUser currentUser;
+
+    @MockitoBean
     private RoleServiceImpl roleService;
 
     @MockitoBean
@@ -170,6 +174,7 @@ class ControllerSecurityWebMvcTest {
         assertThat(login.getResponse().getStatus()).isEqualTo(200);
         assertThat(readJson(login).path("data").path("token").asText()).isEqualTo("access-token");
     }
+
 
     @Test
     @DisplayName("Password reset routes are public and keep reset requests generic")
@@ -497,9 +502,9 @@ class ControllerSecurityWebMvcTest {
     }
 
     @Test
-    @DisplayName("Account deletion rejects a blank password")
+    @DisplayName("Account deletion forwards a blank password for account-specific checks")
     @WithMockUser(username = "user@example.com", roles = "USER")
-    void deleteMyAccountRejectsBlankPassword() throws Exception {
+    void deleteMyAccountForwardsBlankPasswordToService() throws Exception {
         MvcResult result = mockMvc.perform(delete("/api/v1/users/me")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -507,21 +512,35 @@ class ControllerSecurityWebMvcTest {
                                 """))
                 .andReturn();
 
-        assertThat(result.getResponse().getStatus()).isEqualTo(400);
-        verifyNoInteractions(userService);
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        verify(userService).deleteMyAccount(" ");
     }
 
     @Test
-    @DisplayName("Account deletion rejects a missing password")
+    @DisplayName("Account deletion forwards a missing password for account-specific checks")
     @WithMockUser(username = "user@example.com", roles = "USER")
-    void deleteMyAccountRejectsMissingPassword() throws Exception {
+    void deleteMyAccountForwardsMissingPasswordToService() throws Exception {
         MvcResult result = mockMvc.perform(delete("/api/v1/users/me")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
                 .andReturn();
 
-        assertThat(result.getResponse().getStatus()).isEqualTo(400);
-        verifyNoInteractions(userService);
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        verify(userService).deleteMyAccount(null);
+    }
+
+    @Test
+    @DisplayName("Social identity linking requires authentication")
+    void socialIdentityLinkRequiresAuthentication() throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/v1/auth/social/link")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"provider":"google","idToken":"provider-id-token","nonce":"nonce"}
+                                """))
+                .andReturn();
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(401);
+        verifyNoInteractions(authService);
     }
 
     @Test

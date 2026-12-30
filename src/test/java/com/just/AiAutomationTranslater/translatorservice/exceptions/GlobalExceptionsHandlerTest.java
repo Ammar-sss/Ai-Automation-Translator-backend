@@ -138,4 +138,17 @@ class GlobalExceptionsHandlerTest {
         assertThat(response.getBody().getMessage())
                 .isEqualTo("This email address is already registered. Please log in or reset your password.");
     }
+
+    @Test
+    void existingSocialEmailConflictReturnsStableAccountLinkRequiredCode() {
+        var response = handler.handleApiException(new AccountLinkRequiredException(
+                "This email belongs to an existing account. Sign in to that account, then link this provider."));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getErrorCode()).isEqualTo("ACCOUNT_LINK_REQUIRED");
+        assertThat(response.getBody().getMessage())
+                .isEqualTo("This email belongs to an existing account. Sign in to that account, then link this provider.");
+        assertThat(response.getBody().getData()).isNull();
+    }
 }

@@ -22,6 +22,10 @@ public class ApiErrorResponseFactory {
         return Response.message(status.value(), message);
     }
 
+    public Response<Void> fromCode(HttpStatusCode status, String errorCode, String message) {
+        return Response.error(status.value(), errorCode, message);
+    }
+
     public Response<Void> fromKey(HttpStatusCode status, String messageKey, Locale locale) {
         return fromKey(status, messageKey, null, locale);
     }
