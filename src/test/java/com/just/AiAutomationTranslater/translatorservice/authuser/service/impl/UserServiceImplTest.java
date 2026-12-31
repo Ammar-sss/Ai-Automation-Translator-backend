@@ -2,7 +2,9 @@ package com.just.AiAutomationTranslater.translatorservice.authuser.service.impl;
 
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.UserDTO;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.UserIdentity;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserIdentityRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.role.RoleNames;
 import com.just.AiAutomationTranslater.translatorservice.authuser.role.entity.Role;
@@ -49,6 +51,9 @@ class UserServiceImplTest {
 
     @Mock
     private UserRepository userRepository;
+
+    @Mock
+    private UserIdentityRepository userIdentityRepository;
 
     @Mock
     private ModelMapper modelMapper;
@@ -108,6 +113,26 @@ class UserServiceImplTest {
         assertThat(pageableCaptor.getValue().getSort()).isEqualTo(Sort.by(Sort.Order.asc("id")));
         assertThat(result.getContent()).containsExactly(dto);
         verify(userRepository, never()).findAll();
+    }
+
+    @Test
+    void getProfile_includesVerifiedEmailAndPersistedGoogleLinkStatus() {
+        currentUser.setEmailVerified(true);
+        UserDTO dto = new UserDTO();
+        UserIdentity googleIdentity = UserIdentity.builder()
+                .user(currentUser)
+                .issuer("https://accounts.google.com")
+                .subject("google-subject")
+                .build();
+        given(userRepository.findById(10L)).willReturn(Optional.of(currentUser));
+        given(modelMapper.map(currentUser, UserDTO.class)).willReturn(dto);
+        given(userIdentityRepository.findAllByUser_Id(10L)).willReturn(List.of(googleIdentity));
+
+        UserDTO result = userService.getProfile();
+
+        assertThat(result.isEmailVerified()).isTrue();
+        assertThat(result.isGoogleLinked()).isTrue();
+        assertThat(result.getLinkedProviders()).containsExactly("google");
     }
 
     @Test

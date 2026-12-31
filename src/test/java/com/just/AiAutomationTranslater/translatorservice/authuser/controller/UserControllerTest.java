@@ -52,10 +52,17 @@ class UserControllerTest {
 
     @Test
     void getProfile_whenArabicLocaleIsRequested_returnsArabicMessage() throws Exception {
-        given(userService.getProfile()).willReturn(new UserDTO(1L, "user", "user@example.com", true));
+        UserDTO user = new UserDTO(1L, "user", "user@example.com", true);
+        user.setGoogleLinked(true);
+        user.setEmailVerified(true);
+        user.setLinkedProviders(java.util.List.of("google"));
+        given(userService.getProfile()).willReturn(user);
 
         mockMvc.perform(get("/api/v1/users/me").locale(Locale.forLanguageTag("ar")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.message").value("تم استرداد الملف الشخصي للمستخدم بنجاح"));
+                .andExpect(jsonPath("$.message").value("تم استرداد الملف الشخصي للمستخدم بنجاح"))
+                .andExpect(jsonPath("$.data.google_linked").value(true))
+                .andExpect(jsonPath("$.data.email_verified").value(true))
+                .andExpect(jsonPath("$.data.linked_providers[0]").value("google"));
     }
 }

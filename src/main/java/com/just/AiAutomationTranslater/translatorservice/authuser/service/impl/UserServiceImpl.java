@@ -4,9 +4,10 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.dto.UpdateUser
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.UserDTO;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserIdentityRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
-import com.just.AiAutomationTranslater.translatorservice.authuser.role.entity.Role;
 import com.just.AiAutomationTranslater.translatorservice.authuser.role.RoleNames;
+import com.just.AiAutomationTranslater.translatorservice.authuser.role.entity.Role;
 import com.just.AiAutomationTranslater.translatorservice.authuser.role.repository.RoleRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.UserService;
 import com.just.AiAutomationTranslater.translatorservice.common.EmailNormalizer;
@@ -30,6 +31,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
+import static com.just.AiAutomationTranslater.translatorservice.authuser.service.impl.RefreshTokenServiceImpl.getUserDTO;
+
 
 @Service
 @RequiredArgsConstructor
@@ -38,6 +41,7 @@ public class UserServiceImpl implements UserService {
     private static final int MAX_ADMIN_PAGE_SIZE = 100;
 
     private final UserRepository userRepository;
+    private final UserIdentityRepository userIdentityRepository;
     private final ModelMapper modelMapper;
     private final RefreshTokenRepository refreshTokenRepository;
     private final RoleRepository roleRepository;
@@ -49,7 +53,7 @@ public class UserServiceImpl implements UserService {
     public UserDTO getProfile() {
         User user = userRepository.findById(currentUser.getId())
                 .orElseThrow(() -> new NotFoundException(message("user.not.found")));
-        return modelMapper.map(user, UserDTO.class);
+        return toUserDTO(user);
     }
 
     @Override
@@ -61,7 +65,7 @@ public class UserServiceImpl implements UserService {
                 pageSize,
                 Sort.by(Sort.Order.asc("id")));
         return userRepository.findAll(boundedPage)
-                .map(user -> modelMapper.map(user, UserDTO.class));
+                .map(this::toUserDTO);
     }
 
     @Override
@@ -70,7 +74,7 @@ public class UserServiceImpl implements UserService {
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException(message("user.not.found")));
 
-        return modelMapper.map(user, UserDTO.class);
+        return toUserDTO(user);
     }
 
     @Override
@@ -78,7 +82,7 @@ public class UserServiceImpl implements UserService {
         User user = userRepository.findByEmail(EmailNormalizer.normalize(email))
                 .orElseThrow(() -> new NotFoundException(message("user.not.found")));
 
-        return modelMapper.map(user, UserDTO.class);
+        return toUserDTO(user);
     }
 
     @Override
@@ -91,7 +95,7 @@ public class UserServiceImpl implements UserService {
 
         user.setUsername(updateUserProfileRequest.getUsername().trim());
 
-        return modelMapper.map(user, UserDTO.class);
+        return toUserDTO(user);
     }
 
     @Override
@@ -220,6 +224,10 @@ public class UserServiceImpl implements UserService {
         preventDeletingLastEnabledAdmin(user);
         refreshTokenRepository.deleteByUserEmail(user.getEmail());
         userRepository.deleteUserById(user.getId());
+    }
+
+    private UserDTO toUserDTO(User user) {
+        return getUserDTO(user, modelMapper, userIdentityRepository);
     }
 
     private void preventDeletingLastEnabledAdmin(User user) {

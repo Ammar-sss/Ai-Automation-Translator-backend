@@ -4,7 +4,9 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.dto.LoginRespo
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.UserDTO;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.RefreshToken;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.UserIdentity;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserIdentityRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
 import com.just.AiAutomationTranslater.translatorservice.authuser.role.entity.Role;
@@ -57,6 +59,9 @@ class RefreshTokenServiceImplTest {
     private UserRepository userRepository;
 
     @Mock
+    private UserIdentityRepository userIdentityRepository;
+
+    @Mock
     private JwtService jwtService;
 
     @Mock
@@ -98,6 +103,30 @@ class RefreshTokenServiceImplTest {
         assertThat(response.getRefreshExpiresIn()).isEqualTo(3600L);
         assertThat(response.getUser()).isSameAs(userDTO);
         assertThat(response.getRoles()).containsExactly("ROLE_USER");
+    }
+
+    @Test
+    void createSession_includesVerifiedEmailAndPersistedGoogleLinkStatus() {
+        User user = user();
+        user.setEmailVerified(true);
+        UserIdentity googleIdentity = UserIdentity.builder()
+                .user(user)
+                .issuer("https://accounts.google.com")
+                .subject("google-subject")
+                .build();
+        UserDTO userDTO = new UserDTO();
+        given(jwtService.generateAccessToken("user@example.com")).willReturn("access-token");
+        given(jwtService.generateRefreshToken("user@example.com")).willReturn("refresh-token");
+        given(jwtService.getAccessTokenExpirationSeconds()).willReturn(900L);
+        given(jwtService.getRefreshTokenExpirationSeconds()).willReturn(3600L);
+        given(modelMapper.map(user, UserDTO.class)).willReturn(userDTO);
+        given(userIdentityRepository.findAllByUser_Id(7L)).willReturn(List.of(googleIdentity));
+
+        LoginResponse response = refreshTokenService.createSession(user);
+
+        assertThat(response.getUser().isEmailVerified()).isTrue();
+        assertThat(response.getUser().isGoogleLinked()).isTrue();
+        assertThat(response.getUser().getLinkedProviders()).containsExactly("google");
     }
 
     @Test
@@ -197,6 +226,7 @@ class RefreshTokenServiceImplTest {
         given(jwtService.generateAccessToken("user@example.com")).willReturn("parallel-access-token");
         given(jwtService.getAccessTokenExpirationSeconds()).willReturn(900L);
         given(jwtService.getRefreshTokenExpirationSeconds()).willReturn(3600L);
+        given(modelMapper.map(any(User.class), eq(UserDTO.class))).willReturn(new UserDTO());
         given(refreshTokenRepository.revokeIfActive(eq(hashedOldToken), any(Instant.class), anyString()))
                 .willAnswer(invocation -> {
                     rotationBarrier.await(5, TimeUnit.SECONDS);
