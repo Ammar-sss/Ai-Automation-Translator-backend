@@ -3,9 +3,13 @@ package com.just.AiAutomationTranslater.translatorservice.persistence;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.RefreshToken;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.UserIdentity;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.PendingRegistration;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.VerificationToken;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.PendingRegistrationRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserIdentityRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.VerificationTokenRepository;
 import com.just.AiAutomationTranslater.translatorservice.common.language.Language;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.entity.Term;
 import com.just.AiAutomationTranslater.translatorservice.vocabulary.repository.TermRepository;
@@ -40,6 +44,12 @@ class RepositoryJpaTest {
 
     @Autowired
     private UserIdentityRepository userIdentityRepository;
+
+    @Autowired
+    private PendingRegistrationRepository pendingRegistrationRepository;
+
+    @Autowired
+    private VerificationTokenRepository verificationTokenRepository;
 
     @Autowired
     private RefreshTokenRepository refreshTokenRepository;
@@ -171,6 +181,34 @@ class RepositoryJpaTest {
                 .get()
                 .extracting(User::getPassword)
                 .isNull();
+    }
+
+    @Test
+    @DisplayName("Unverified registrations remain outside users and own their verification token")
+    void pendingRegistrationDoesNotCreateUserUntilVerificationAndOwnsToken() {
+        String email = "pending-" + UUID.randomUUID() + "@example.invalid";
+        PendingRegistration pending = pendingRegistrationRepository.saveAndFlush(PendingRegistration.builder()
+                .email(email)
+                .username("pending-user")
+                .passwordHash("encoded-password")
+                .expiresAt(Instant.now().plus(1, ChronoUnit.DAYS))
+                .build());
+        VerificationToken token = verificationTokenRepository.saveAndFlush(VerificationToken.builder()
+                .pendingRegistration(pending)
+                .tokenHash("a".repeat(64))
+                .expiresAt(Instant.now().plus(3, ChronoUnit.MINUTES))
+                .build());
+
+        assertThat(userRepository.findByEmail(email)).isEmpty();
+        assertThat(verificationTokenRepository.findTopByPendingRegistrationIdOrderByCreatedAtDesc(pending.getId()))
+                .contains(token);
+        assertThatThrownBy(() -> pendingRegistrationRepository.saveAndFlush(PendingRegistration.builder()
+                        .email(email)
+                        .username("duplicate-pending-user")
+                        .passwordHash("encoded-password")
+                        .expiresAt(Instant.now().plus(1, ChronoUnit.DAYS))
+                        .build()))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
     }
 
     @Test

@@ -9,8 +9,11 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.dto.SocialNonc
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.VerifiedOAuthIdentity;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.UserIdentity;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.PendingRegistration;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserIdentityRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.PendingRegistrationRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.VerificationTokenRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.security.PasswordPolicy;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.AuthService;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.EmailVerificationService;
@@ -29,6 +32,7 @@ import lombok.RequiredArgsConstructor;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -48,6 +52,8 @@ public class AuthServiceImpl implements AuthService {
     private static final Duration LOCK_DURATION = Duration.ofMinutes(15);
 
     private final UserRepository userRepository;
+    private final PendingRegistrationRepository pendingRegistrationRepository;
+    private final VerificationTokenRepository verificationTokenRepository;
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
     private final EmailVerificationService emailVerificationService;
@@ -61,6 +67,9 @@ public class AuthServiceImpl implements AuthService {
     private static final String INVALID_CREDENTIALS_KEY = "auth.invalid.credentials";
 
     private String dummyPasswordHash;
+
+    @Value("${app.verification.pending-registration-expiration-hours:24}")
+    private long pendingRegistrationExpirationHours;
 
     @PostConstruct
     void initDummyHash() {
@@ -310,7 +319,8 @@ public class AuthServiceImpl implements AuthService {
     private boolean isEmailUniquenessViolation(DataIntegrityViolationException exception) {
         for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
             if (cause instanceof ConstraintViolationException violation
-                    && "uc_users_email".equals(violation.getConstraintName())) {
+                    && ("uc_users_email".equals(violation.getConstraintName())
+                    || "uc_pending_registrations_email".equals(violation.getConstraintName()))) {
                 return true;
             }
         }
@@ -334,21 +344,33 @@ public class AuthServiceImpl implements AuthService {
             return;
         }
 
-        Role role = roleRepository.findByRoleName(RoleNames.USER)
+        Optional<PendingRegistration> existingPending =
+                pendingRegistrationRepository.findByEmailForUpdate(normalizedEmail);
+        if (existingPending.isPresent()) {
+            PendingRegistration pendingRegistration = existingPending.get();
+            if (!pendingRegistration.isExpired()) {
+                ResendVerificationRequest resendRequest = new ResendVerificationRequest();
+                resendRequest.setEmail(normalizedEmail);
+                emailVerificationService.resendVerification(resendRequest);
+                return;
+            }
+            verificationTokenRepository.deleteByPendingRegistrationId(pendingRegistration.getId());
+            pendingRegistrationRepository.delete(pendingRegistration);
+            pendingRegistrationRepository.flush();
+        }
+
+        roleRepository.findByRoleName(RoleNames.USER)
                 .orElseThrow(() -> new NotFoundException(message("auth.default.role.not.found")));
 
-        User newUser = User.builder()
+        PendingRegistration pendingRegistration = PendingRegistration.builder()
                 .username(registerRequest.getUsername())
                 .email(normalizedEmail)
-                .password(encodedPassword)
-                .roles(new HashSet<>(Set.of(role)))
-                .failedAttempts(0)
-                .lockUntil(null)
-                .lastLoginAttempt(null)
+                .passwordHash(encodedPassword)
+                .expiresAt(Instant.now().plus(Duration.ofHours(pendingRegistrationExpirationHours)))
                 .build();
 
-        User savedUser = userRepository.save(newUser);
-        emailVerificationService.issueVerificationCode(savedUser);
+        PendingRegistration savedRegistration = pendingRegistrationRepository.save(pendingRegistration);
+        emailVerificationService.issueVerificationCode(savedRegistration);
     }
 
     private String message(String code, Object... arguments) {

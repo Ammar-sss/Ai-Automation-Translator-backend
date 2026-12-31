@@ -4,6 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
+import com.just.AiAutomationTranslater.translatorservice.notification.email.entity.EmailOutboxMessage;
+import com.just.AiAutomationTranslater.translatorservice.notification.email.repository.EmailOutboxRepository;
+import com.just.AiAutomationTranslater.translatorservice.notification.email.service.EmailCodeCipher;
 import com.just.AiAutomationTranslater.translatorservice.authuser.role.entity.Role;
 import com.just.AiAutomationTranslater.translatorservice.authuser.role.repository.RoleRepository;
 import com.just.AiAutomationTranslater.translatorservice.ai.quota.AiQuotaService;
@@ -65,6 +68,12 @@ class ApiLifecycleIntegrationTest {
     @Autowired
     private RoleRepository roleRepository;
 
+    @Autowired
+    private EmailOutboxRepository emailOutboxRepository;
+
+    @Autowired
+    private EmailCodeCipher emailCodeCipher;
+
     @MockitoBean(answers = Answers.RETURNS_DEEP_STUBS)
     private ChatClient chatClient;
 
@@ -113,10 +122,31 @@ class ApiLifecycleIntegrationTest {
                 .andReturn();
         assertThat(registration.getResponse().getStatus()).isEqualTo(202);
         assertThat(json(registration).path("statusCode").asInt()).isEqualTo(202);
+        assertThat(userRepository.findByEmail(email)).isEmpty();
+
+        MvcResult earlyLogin = mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(java.util.Map.of(
+                                "email", email,
+                                "password", "StrongPass1!"))))
+                .andReturn();
+        assertThat(earlyLogin.getResponse().getStatus()).isEqualTo(401);
+
+        EmailOutboxMessage verificationMessage = emailOutboxRepository.findAll().stream()
+                .filter(message -> email.equals(message.getRecipientEmail()))
+                .findFirst()
+                .orElseThrow();
+        String verificationCode = emailCodeCipher.decrypt(verificationMessage.getEncryptedCode());
+        MvcResult verification = mockMvc.perform(post("/api/v1/auth/verify-email")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(java.util.Map.of(
+                                "email", email,
+                                "code", verificationCode))))
+                .andReturn();
+        assertThat(verification.getResponse().getStatus()).isEqualTo(200);
 
         User registeredUser = userRepository.findByEmail(email).orElseThrow();
-        registeredUser.setEmailVerified(true);
-        userRepository.saveAndFlush(registeredUser);
+        assertThat(registeredUser.isEmailVerified()).isTrue();
 
         MvcResult login = mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)

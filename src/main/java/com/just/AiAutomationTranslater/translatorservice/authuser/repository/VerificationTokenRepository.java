@@ -13,12 +13,26 @@ public interface VerificationTokenRepository extends JpaRepository<VerificationT
 
     Optional<VerificationToken> findTopByUserIdOrderByCreatedAtDesc(Long userId);
 
+    Optional<VerificationToken> findTopByPendingRegistrationIdOrderByCreatedAtDesc(Long pendingRegistrationId);
+
     @Modifying(flushAutomatically = true)
     @Query("update VerificationToken t set t.usedAt = :now " +
             "where t.user.id = :userId and t.usedAt is null")
     void supersedeActive(@Param("userId") Long userId, @Param("now") Instant now);
 
+    @Modifying(flushAutomatically = true)
+    @Query("update VerificationToken t set t.usedAt = :now " +
+            "where t.pendingRegistration.id = :pendingRegistrationId and t.usedAt is null")
+    void supersedeActiveForPendingRegistration(
+            @Param("pendingRegistrationId") Long pendingRegistrationId, @Param("now") Instant now);
+
     long countByUserIdAndCreatedAtAfter(Long userId, Instant since);
+
+    long countByPendingRegistrationIdAndCreatedAtAfter(Long pendingRegistrationId, Instant since);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("delete from VerificationToken t where t.pendingRegistration.id = :pendingRegistrationId")
+    int deleteByPendingRegistrationId(@Param("pendingRegistrationId") Long pendingRegistrationId);
 
     @Modifying
     @Query("delete from VerificationToken t where t.expiresAt < :cutoff")

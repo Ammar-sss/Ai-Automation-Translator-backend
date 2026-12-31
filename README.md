@@ -117,11 +117,11 @@ All application routes are under `/api/v1`. Authentication `POST` routes are pub
 
 | Method | Route | Purpose |
 |---|---|---|
-| `POST` | `/api/v1/auth/register` | Register an account. |
+| `POST` | `/api/v1/auth/register` | Start registration and send a verification code; no active account is created yet. |
 | `POST` | `/api/v1/auth/login` | Authenticate and receive tokens. |
 | `POST` | `/api/v1/auth/refresh` | Refresh the token pair. |
 | `POST` | `/api/v1/auth/logout` | Revoke a refresh token. |
-| `POST` | `/api/v1/auth/verify-email` | Verify an email address. |
+| `POST` | `/api/v1/auth/verify-email` | Verify the email and create the account. |
 | `POST` | `/api/v1/auth/resend-verification` | Resend an email verification code. |
 | `POST` | `/api/v1/auth/password/forgot` | Request a password-reset code by email. |
 | `POST` | `/api/v1/auth/password/reset` | Reset a password using the email and verification code. |
@@ -146,6 +146,18 @@ All application routes are under `/api/v1`. Authentication `POST` routes are pub
 | `GET` | `/api/v1/roles/name/{name}` | Find a role by name (admin only). |
 | `GET` | `/actuator/health` | Health status. |
 | `GET` | `/actuator/health/readiness` | Production readiness status, including database and Redis checks. |
+
+### Email/password registration order
+
+Email/password registration follows this sequence: **register → send code → verify → create account**. `POST /api/v1/auth/register` validates the submitted username, email, and password, stores them as a short-lived pending registration (with the password already encoded), and queues the verification email. It returns `202 Accepted`; the email is not yet a user account, cannot log in, and is not included in user listings. Pending registrations expire after 24 hours by default.
+
+After the user receives the message, call `POST /api/v1/auth/verify-email` with only the email and six-digit code:
+
+```json
+{"email":"person@example.com","code":"123456"}
+```
+
+Only a valid, unexpired, unused code creates the verified `User` and assigns the normal `USER` role. The originally submitted encoded password is retained; the verification request does not accept or replace a password. If the code expires, use the resend endpoint while the pending registration is still valid, or register again after it expires. Duplicate active-account emails continue to return a conflict.
 
 ## Google social sign-in
 

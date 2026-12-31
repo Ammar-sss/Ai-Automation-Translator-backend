@@ -48,7 +48,7 @@ class FlywayPostgresCompatibilityTest {
     @DisplayName("All migrations apply and the Hibernate model validates against PostgreSQL")
     void allMigrationsApplyAndValidateSchema() {
         assertThat(flyway.info().current()).isNotNull();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("13");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("14");
     }
 
     @Test

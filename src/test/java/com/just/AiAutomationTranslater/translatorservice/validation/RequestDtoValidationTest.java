@@ -70,14 +70,16 @@ class RequestDtoValidationTest {
     }
 
     @Test
-    void emailVerificationPasswordMustBePresentAndWithinBcryptByteLimit() {
-        VerifyEmailRequest blankPassword = verificationRequest(" ");
-        VerifyEmailRequest oversizedPassword = verificationRequest("A".repeat(73));
+    void emailVerificationRequiresOnlyEmailAndSixDigitCode() {
+        VerifyEmailRequest request = new VerifyEmailRequest();
+        request.setEmail("user@example.com");
+        request.setCode("123456");
 
-        assertThat(validator.validate(blankPassword))
-                .anySatisfy(violation -> assertThat(violation.getPropertyPath().toString()).isEqualTo("password"));
-        assertThat(validator.validate(oversizedPassword))
-                .anySatisfy(violation -> assertThat(violation.getPropertyPath().toString()).isEqualTo("password"));
+        assertThat(validator.validate(request)).isEmpty();
+
+        request.setCode("12345");
+        assertThat(validator.validate(request))
+                .anySatisfy(violation -> assertThat(violation.getPropertyPath().toString()).isEqualTo("code"));
     }
 
     @Test
@@ -113,11 +115,4 @@ class RequestDtoValidationTest {
         return request;
     }
 
-    private VerifyEmailRequest verificationRequest(String password) {
-        VerifyEmailRequest request = new VerifyEmailRequest();
-        request.setEmail("user@example.com");
-        request.setCode("123456");
-        request.setPassword(password);
-        return request;
-    }
 }

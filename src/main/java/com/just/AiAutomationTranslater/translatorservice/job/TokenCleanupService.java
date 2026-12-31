@@ -1,6 +1,7 @@
 package com.just.AiAutomationTranslater.translatorservice.job;
 
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.PasswordResetTokenRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.PendingRegistrationRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.VerificationTokenRepository;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +25,7 @@ public class TokenCleanupService {
     private final RefreshTokenRepository refreshTokenRepository;
     private final VerificationTokenRepository verificationTokenRepository;
     private final PasswordResetTokenRepository passwordResetTokenRepository;
+    private final PendingRegistrationRepository pendingRegistrationRepository;
 
     /**
      * Deletes expired refresh, verification, and password reset tokens from the database.
@@ -38,10 +40,13 @@ public class TokenCleanupService {
                 verificationTokenRepository.deleteExpiredBefore(now.minus(Duration.ofHours(24)));
         long deletedPasswordResetCount =
                 passwordResetTokenRepository.deleteExpiredBefore(now.minus(Duration.ofHours(24)));
-        if (deletedRefreshCount > 0 || deletedVerificationCount > 0 || deletedPasswordResetCount > 0) {
+        int deletedPendingRegistrationCount = pendingRegistrationRepository.deleteExpiredBefore(now);
+        if (deletedRefreshCount > 0 || deletedVerificationCount > 0 || deletedPasswordResetCount > 0
+                || deletedPendingRegistrationCount > 0) {
             log.info("Cleaned up {} expired refresh tokens, {} expired/used verification tokens, " +
-                            "and {} expired password reset tokens",
-                    deletedRefreshCount, deletedVerificationCount, deletedPasswordResetCount);
+                            "{} expired password reset tokens, and {} expired pending registrations",
+                    deletedRefreshCount, deletedVerificationCount, deletedPasswordResetCount,
+                    deletedPendingRegistrationCount);
         }
     }
 }
