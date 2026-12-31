@@ -3,11 +3,13 @@ package com.just.AiAutomationTranslater.translatorservice.authuser.service.impl;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.*;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.RefreshToken;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.PendingRegistration;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.VerificationToken;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.UserIdentity;
 import com.just.AiAutomationTranslater.translatorservice.authuser.event.VerificationEmailEvent;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.PendingRegistrationRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserIdentityRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.VerificationTokenRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.EmailVerificationService;
@@ -65,6 +67,9 @@ class AuthServiceImplTest {
 
     @Mock
     private UserRepository userRepository;
+
+    @Mock
+    private PendingRegistrationRepository pendingRegistrationRepository;
 
     @Mock
     private RoleRepository roleRepository;
@@ -129,6 +134,9 @@ class AuthServiceImplTest {
     @Captor
     private ArgumentCaptor<UserIdentity> userIdentityCaptor;
 
+    @Captor
+    private ArgumentCaptor<PendingRegistration> pendingRegistrationCaptor;
+
     private User testUser;
     private Role userRole;
     private LoginRequest validLoginRequest;
@@ -155,15 +163,33 @@ class AuthServiceImplTest {
         lenient().when(verificationCodeHasher.hash(anyLong(), anyString()))
                 .thenAnswer(invocation -> TokenHasher.sha256(
                         invocation.getArgument(0) + ":" + invocation.getArgument(1)));
+        lenient().when(verificationCodeHasher.hashPendingRegistration(anyLong(), anyString()))
+                .thenAnswer(invocation -> TokenHasher.sha256(
+                        "pending-registration:" + invocation.getArgument(0) + ":" + invocation.getArgument(1)));
 
         ReflectionTestUtils.setField(emailVerificationServiceImpl, "codeExpirationMinutes", 3L);
         ReflectionTestUtils.setField(emailVerificationServiceImpl, "maxVerificationAttempts", 5);
         ReflectionTestUtils.setField(emailVerificationServiceImpl, "maxCodesPerDay", 10);
+        ReflectionTestUtils.setField(authService, "pendingRegistrationExpirationHours", 24L);
+
+        lenient().when(pendingRegistrationRepository.findByEmailForUpdate(anyString()))
+                .thenReturn(Optional.empty());
+        lenient().when(pendingRegistrationRepository.save(any(PendingRegistration.class)))
+                .thenAnswer(invocation -> {
+                    PendingRegistration registration = invocation.getArgument(0);
+                    registration.setId(88L);
+                    return registration;
+                });
 
         lenient().doAnswer(invocation -> {
-            emailVerificationServiceImpl.issueVerificationCode(invocation.getArgument(0));
+            emailVerificationServiceImpl.issueVerificationCode(invocation.getArgument(0, User.class));
             return null;
         }).when(emailVerificationService).issueVerificationCode(any(User.class));
+
+        lenient().doAnswer(invocation -> {
+            emailVerificationServiceImpl.issueVerificationCode(invocation.getArgument(0, PendingRegistration.class));
+            return null;
+        }).when(emailVerificationService).issueVerificationCode(any(PendingRegistration.class));
 
         userRole = Role.builder()
                 .id(1L)
@@ -687,40 +713,24 @@ class AuthServiceImplTest {
     class RegisterTests {
 
         @Test
-        @DisplayName("register_whenValidRequest_createsUser")
-        void register_whenValidRequest_createsUser() {
+        @DisplayName("register_whenValidRequest_sendsCodeWithoutCreatingUser")
+        void register_whenValidRequest_sendsCodeWithoutCreatingUser() {
             // Arrange
             given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.empty());
             given(roleRepository.findByRoleName("USER")).willReturn(Optional.of(userRole));
             given(passwordEncoder.encode(testPassword)).willReturn("encoded-password");
 
-            User savedUser = User.builder()
-                    .id(1L)
-                    .username("testuser")
-                    .email(testEmail)
-                    .password("encoded-password")
-                    .enabled(true)
-                    .failedAttempts(0)
-                    .lockUntil(null)
-                    .lastLoginAttempt(null)
-                    .roles(new HashSet<>(Set.of(userRole)))
-                    .build();
-            given(userRepository.save(any(User.class))).willReturn(savedUser);
-
             // Act
             authService.register(validRegisterRequest);
 
-            verify(userRepository).save(userCaptor.capture());
-            User createdUser = userCaptor.getValue();
-            assertThat(createdUser.getUsername()).isEqualTo("testuser");
-            assertThat(createdUser.getEmail()).isEqualTo(testEmail.toLowerCase());
-            assertThat(createdUser.getPassword()).isEqualTo("encoded-password");
-            assertThat(createdUser.isEnabled()).isTrue();
-            assertThat(createdUser.getFailedAttempts()).isZero();
-            assertThat(createdUser.getLockUntil()).isNull();
-            assertThat(createdUser.getLastLoginAttempt()).isNull();
-            assertThat(createdUser.getRoles()).hasSize(1);
-            assertThat(createdUser.getRoles().iterator().next().getRoleName()).isEqualTo("USER");
+            verify(userRepository, never()).save(any(User.class));
+            verify(pendingRegistrationRepository).save(pendingRegistrationCaptor.capture());
+            PendingRegistration pendingRegistration = pendingRegistrationCaptor.getValue();
+            assertThat(pendingRegistration.getEmail()).isEqualTo(testEmail);
+            assertThat(pendingRegistration.getUsername()).isEqualTo("testuser");
+            assertThat(pendingRegistration.getPasswordHash()).isEqualTo("encoded-password");
+            assertThat(pendingRegistration.getExpiresAt()).isAfter(Instant.now());
+            verify(emailVerificationService).issueVerificationCode(pendingRegistration);
         }
 
         @Test
@@ -737,7 +747,7 @@ class AuthServiceImplTest {
             verify(userRepository).findByEmail(testEmail.toLowerCase());
             verify(passwordEncoder).encode(testPassword);
             verify(userRepository, never()).save(any());
-            verify(emailVerificationService, never()).issueVerificationCode(any());
+            verify(emailVerificationService, never()).issueVerificationCode(any(PendingRegistration.class));
             verify(emailVerificationService, never()).resendVerification(any());
             verifyNoMoreInteractions(userRepository, roleRepository, passwordEncoder);
         }
@@ -747,14 +757,14 @@ class AuthServiceImplTest {
             given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.empty());
             given(roleRepository.findByRoleName("USER")).willReturn(Optional.of(userRole));
             given(passwordEncoder.encode(testPassword)).willReturn("encoded-password");
-            given(userRepository.save(any(User.class)))
-                    .willThrow(uniqueConstraintViolation("uc_users_email"));
+            given(pendingRegistrationRepository.save(any(PendingRegistration.class)))
+                    .willThrow(uniqueConstraintViolation("uc_pending_registrations_email"));
 
             assertThatThrownBy(() -> authService.register(validRegisterRequest))
                     .isInstanceOf(ConflictException.class)
                     .hasMessage("This email address is already registered. Please log in or reset your password.");
 
-            verify(emailVerificationService, never()).issueVerificationCode(any());
+            verify(emailVerificationService, never()).issueVerificationCode(any(PendingRegistration.class));
         }
 
         @Test
@@ -762,7 +772,7 @@ class AuthServiceImplTest {
             given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.empty());
             given(roleRepository.findByRoleName("USER")).willReturn(Optional.of(userRole));
             given(passwordEncoder.encode(testPassword)).willReturn("encoded-password");
-            given(userRepository.save(any(User.class)))
+            given(pendingRegistrationRepository.save(any(PendingRegistration.class)))
                     .willThrow(uniqueConstraintViolation("uc_roles_rolename"));
 
             assertThatThrownBy(() -> authService.register(validRegisterRequest))
@@ -784,6 +794,26 @@ class AuthServiceImplTest {
             assertThat(testUser.getUsername()).isEqualTo("olduser");
             assertThat(testUser.getPassword()).isEqualTo("encoded-password");
             verify(refreshTokenRepository, never()).revokeAllByUserEmail(any(), any(Instant.class));
+            verify(emailVerificationService).resendVerification(any(ResendVerificationRequest.class));
+        }
+
+        @Test
+        void register_whenPendingEmailExistsResendsCodeWithoutReplacingPendingCredentials() {
+            PendingRegistration pending = PendingRegistration.builder()
+                    .id(17L)
+                    .email(testEmail)
+                    .username("original-user")
+                    .passwordHash("original-encoded-password")
+                    .expiresAt(Instant.now().plusSeconds(3600))
+                    .build();
+            given(userRepository.findByEmail(testEmail)).willReturn(Optional.empty());
+            given(pendingRegistrationRepository.findByEmailForUpdate(testEmail)).willReturn(Optional.of(pending));
+
+            authService.register(validRegisterRequest);
+
+            verify(pendingRegistrationRepository, never()).save(any(PendingRegistration.class));
+            assertThat(pending.getUsername()).isEqualTo("original-user");
+            assertThat(pending.getPasswordHash()).isEqualTo("original-encoded-password");
             verify(emailVerificationService).resendVerification(any(ResendVerificationRequest.class));
         }
 
@@ -839,24 +869,13 @@ class AuthServiceImplTest {
             given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.empty());
             given(roleRepository.findByRoleName("USER")).willReturn(Optional.of(userRole));
             given(passwordEncoder.encode(testPassword)).willReturn("encoded-password");
-            given(userRepository.save(any(User.class))).willReturn(User.builder()
-                    .id(1L)
-                    .username("testuser")
-                    .email(testEmail)
-                    .password("encoded-password")
-                    .enabled(true)
-                    .failedAttempts(0)
-                    .lockUntil(null)
-                    .lastLoginAttempt(null)
-                    .roles(new HashSet<>(Set.of(userRole)))
-                    .build());
             // Act
             authService.register(requestWithWhitespace);
 
             // Assert
             verify(userRepository).findByEmail(testEmail.toLowerCase());
-            verify(userRepository).save(userCaptor.capture());
-            assertThat(userCaptor.getValue().getEmail()).isEqualTo(testEmail.toLowerCase());
+            verify(pendingRegistrationRepository).save(pendingRegistrationCaptor.capture());
+            assertThat(pendingRegistrationCaptor.getValue().getEmail()).isEqualTo(testEmail.toLowerCase());
         }
     }
 
@@ -1206,17 +1225,6 @@ class AuthServiceImplTest {
             given(userRepository.findByEmail(testEmail.toLowerCase())).willReturn(Optional.empty());
             given(roleRepository.findByRoleName("USER")).willReturn(Optional.of(userRole));
             given(passwordEncoder.encode(validPassword)).willReturn("encoded-password");
-            given(userRepository.save(any(User.class))).willReturn(User.builder()
-                    .id(1L)
-                    .username("testuser")
-                    .email(testEmail)
-                    .password("encoded-password")
-                    .enabled(true)
-                    .failedAttempts(0)
-                    .lockUntil(null)
-                    .lastLoginAttempt(null)
-                    .roles(new HashSet<>(Set.of(userRole)))
-                    .build());
             // Act
             authService.register(request);
         }
@@ -1246,15 +1254,10 @@ class AuthServiceImplTest {
             given(userRepository.findByEmail(testEmail)).willReturn(Optional.empty());
             given(roleRepository.findByRoleName("USER")).willReturn(Optional.of(userRole));
             given(passwordEncoder.encode(testPassword)).willReturn("encoded-password");
-            given(userRepository.save(any(User.class))).willAnswer(inv -> {
-                User u = inv.getArgument(0);
-                u.setId(1L);
-                return u;
-            });
             authService.register(validRegisterRequest);
 
             ArgumentCaptor<VerificationToken> tokenCaptor = ArgumentCaptor.forClass(VerificationToken.class);
-            verify(verificationTokenRepository).supersedeActive(eq(1L), any(Instant.class));
+            verify(verificationTokenRepository).supersedeActiveForPendingRegistration(eq(88L), any(Instant.class));
             verify(verificationTokenRepository).save(tokenCaptor.capture());
 
             ArgumentCaptor<VerificationEmailEvent> eventCaptor = ArgumentCaptor.forClass(VerificationEmailEvent.class);
@@ -1264,12 +1267,14 @@ class AuthServiceImplTest {
             assertThat(event.email()).isEqualTo(testEmail);
             assertThat(event.code()).matches("\\d{6}");
             assertThat(tokenCaptor.getValue().getTokenHash()).isNotBlank();
-            verify(verificationCodeHasher).hash(1L, event.code());
+            assertThat(tokenCaptor.getValue().getPendingRegistration().getId()).isEqualTo(88L);
+            verify(verificationCodeHasher).hashPendingRegistration(88L, event.code());
+            verify(userRepository, never()).save(any(User.class));
         }
 
         @Test
-        @DisplayName("verifyEmail_whenValidCode_marksUserVerifiedAndTokenUsed")
-        void verifyEmail_whenValidCode_marksUserVerifiedAndTokenUsed() {
+        @DisplayName("verifyEmail_whenValidCode_marksUserVerifiedAndPreservesRegisteredPassword")
+        void verifyEmail_whenValidCode_marksUserVerifiedAndPreservesRegisteredPassword() {
             testUser.setEmailVerified(false);
             String code = "123456";
             VerificationToken token = VerificationToken.builder()
@@ -1284,18 +1289,15 @@ class AuthServiceImplTest {
             VerifyEmailRequest request = new VerifyEmailRequest();
             request.setEmail(testEmail);
             request.setCode(code);
-            request.setPassword(testPassword);
 
             given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
             given(verificationTokenRepository.findTopByUserIdOrderByCreatedAtDesc(1L)).willReturn(Optional.of(token));
             given(verificationTokenRepository.incrementAttempts(10L, 5)).willReturn(1);
             given(verificationTokenRepository.markUsed(eq(10L), any(Instant.class))).willReturn(1);
-            given(passwordEncoder.encode(testPassword)).willReturn("victim-encoded-password");
-
             emailVerificationServiceImpl.verifyEmail(request);
 
             assertThat(testUser.isEmailVerified()).isTrue();
-            assertThat(testUser.getPassword()).isEqualTo("victim-encoded-password");
+            assertThat(testUser.getPassword()).isEqualTo("encoded-password");
             verify(verificationTokenRepository).markUsed(eq(10L), any(Instant.class));
             verify(userRepository).save(testUser);
         }
@@ -1316,7 +1318,6 @@ class AuthServiceImplTest {
             VerifyEmailRequest request = new VerifyEmailRequest();
             request.setEmail(testEmail);
             request.setCode("999999");
-            request.setPassword(testPassword);
 
             given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
             given(verificationTokenRepository.findTopByUserIdOrderByCreatedAtDesc(1L)).willReturn(Optional.of(token));
@@ -1348,7 +1349,6 @@ class AuthServiceImplTest {
             VerifyEmailRequest request = new VerifyEmailRequest();
             request.setEmail(testEmail);
             request.setCode("123456");
-            request.setPassword(testPassword);
 
             given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
             given(verificationTokenRepository.findTopByUserIdOrderByCreatedAtDesc(1L)).willReturn(Optional.of(token));
@@ -1378,7 +1378,6 @@ class AuthServiceImplTest {
             VerifyEmailRequest request = new VerifyEmailRequest();
             request.setEmail(testEmail);
             request.setCode("123456");
-            request.setPassword(testPassword);
 
             given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
             given(verificationTokenRepository.findTopByUserIdOrderByCreatedAtDesc(1L)).willReturn(Optional.of(token));
@@ -1395,7 +1394,6 @@ class AuthServiceImplTest {
             VerifyEmailRequest request = new VerifyEmailRequest();
             request.setEmail(testEmail);
             request.setCode("123456");
-            request.setPassword(testPassword);
 
             given(userRepository.findByEmail(testEmail)).willReturn(Optional.of(testUser));
 

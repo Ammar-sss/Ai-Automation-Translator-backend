@@ -227,7 +227,7 @@ class AuthControllerTest {
         mockMvc.perform(post("/api/v1/auth/verify-email")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"email":"test@example.com","code":"123456","password":"Password123!"}
+                                {"email":"test@example.com","code":"123456"}
                                 """))
                 .andExpect(status().isOk());
 
@@ -235,11 +235,11 @@ class AuthControllerTest {
     }
 
     @Test
-    void verifyEmail_whenPasswordIsMissing_returnsBadRequestWithoutCallingService() throws Exception {
+    void verifyEmail_whenCodeIsMissing_returnsBadRequestWithoutCallingService() throws Exception {
         mockMvc.perform(post("/api/v1/auth/verify-email")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"email":"test@example.com","code":"123456"}
+                                {"email":"test@example.com"}
                                 """))
                 .andExpect(status().isBadRequest());
 

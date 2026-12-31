@@ -3,11 +3,14 @@ package com.just.AiAutomationTranslater.translatorservice.authuser.service.impl;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.ResendVerificationRequest;
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.VerifyEmailRequest;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.PendingRegistration;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.VerificationToken;
 import com.just.AiAutomationTranslater.translatorservice.authuser.event.VerificationEmailEvent;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.PendingRegistrationRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.role.entity.Role;
+import com.just.AiAutomationTranslater.translatorservice.authuser.role.repository.RoleRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.VerificationTokenRepository;
-import com.just.AiAutomationTranslater.translatorservice.exceptions.BadRequestException;
 import com.just.AiAutomationTranslater.translatorservice.exceptions.UnauthorizedAccessException;
 import com.just.AiAutomationTranslater.translatorservice.authuser.security.VerificationCodeHasher;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,7 +26,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.context.support.ResourceBundleMessageSource;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Instant;
@@ -36,22 +38,24 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.matches;
 import static org.mockito.BDDMockito.given;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.inOrder;
-import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 
 @ExtendWith(MockitoExtension.class)
 class EmailVerificationServiceImplTest {
-
-    private static final String VICTIM_PASSWORD = "VictimChosen123!";
 
     @Mock
     private UserRepository userRepository;
 
     @Mock
+    private PendingRegistrationRepository pendingRegistrationRepository;
+
+    @Mock
     private VerificationTokenRepository verificationTokenRepository;
+
+    @Mock
+    private RoleRepository roleRepository;
 
     @Mock
     private ApplicationEventPublisher eventPublisher;
@@ -59,8 +63,6 @@ class EmailVerificationServiceImplTest {
     @Mock
     private VerificationCodeHasher verificationCodeHasher;
 
-    @Mock
-    private PasswordEncoder passwordEncoder;
 
     @Spy
     private ResourceBundleMessageSource messageSource = messageSource();
@@ -81,7 +83,8 @@ class EmailVerificationServiceImplTest {
         ReflectionTestUtils.setField(emailVerificationService, "codeExpirationMinutes", 3L);
         ReflectionTestUtils.setField(emailVerificationService, "maxVerificationAttempts", 5);
         ReflectionTestUtils.setField(emailVerificationService, "maxCodesPerDay", 10);
-        lenient().when(passwordEncoder.encode(VICTIM_PASSWORD)).thenReturn("victim-encoded-password");
+        org.mockito.Mockito.lenient().when(pendingRegistrationRepository.findByEmailForUpdate(any()))
+                .thenReturn(Optional.empty());
     }
 
     @AfterEach
@@ -90,7 +93,7 @@ class EmailVerificationServiceImplTest {
     }
 
     @Test
-    void verifyEmail_whenCodeMatches_marksTokenUsedAndVerifiesUser() {
+    void verifyEmail_whenCodeMatches_marksTokenUsedVerifiesUserAndPreservesRegisteredPassword() {
         User user = user();
         VerificationToken token = VerificationToken.builder()
                 .id(12L)
@@ -108,11 +111,10 @@ class EmailVerificationServiceImplTest {
         emailVerificationService.verifyEmail(verificationRequest(" USER@EXAMPLE.COM ", "123456"));
 
         assertThat(user.isEmailVerified()).isTrue();
-        assertThat(user.getPassword()).isEqualTo("victim-encoded-password");
+        assertThat(user.getPassword()).isEqualTo("registered-encoded-password");
         verify(verificationTokenRepository).incrementAttempts(12L, 5);
-        InOrder order = inOrder(verificationTokenRepository, passwordEncoder, userRepository);
+        InOrder order = inOrder(verificationTokenRepository, userRepository);
         order.verify(verificationTokenRepository).markUsed(eq(12L), any(Instant.class));
-        order.verify(passwordEncoder).encode(VICTIM_PASSWORD);
         order.verify(userRepository).save(user);
     }
 
@@ -135,21 +137,80 @@ class EmailVerificationServiceImplTest {
                 verificationRequest("user@example.com", "654321")))
                 .isInstanceOf(UnauthorizedAccessException.class);
 
-        assertThat(user.getPassword()).isEqualTo("attacker-encoded-password");
+        assertThat(user.getPassword()).isEqualTo("registered-encoded-password");
         verify(verificationTokenRepository, never()).markUsed(eq(12L), any(Instant.class));
-        verify(passwordEncoder, never()).encode(any());
         verify(userRepository, never()).save(any(User.class));
     }
 
     @Test
-    void verifyEmail_whenPasswordDoesNotMeetPolicy_rejectsBeforeLookingUpUser() {
-        VerifyEmailRequest request = verificationRequest("user@example.com", "123456");
-        request.setPassword("short");
+    void verifyEmail_whenPendingRegistrationCodeMatches_createsUserWithOriginalEncodedPassword() {
+        PendingRegistration pending = PendingRegistration.builder()
+                .id(19L)
+                .email("user@example.com")
+                .username("pending-user")
+                .passwordHash("registered-encoded-password")
+                .expiresAt(Instant.now().plusSeconds(3600))
+                .build();
+        VerificationToken token = VerificationToken.builder()
+                .id(22L)
+                .pendingRegistration(pending)
+                .tokenHash("expected-hash")
+                .expiresAt(Instant.now().plusSeconds(120))
+                .build();
+        Role role = Role.builder().id(1L).roleName("USER").build();
+        given(pendingRegistrationRepository.findByEmailForUpdate("user@example.com"))
+                .willReturn(Optional.of(pending));
+        given(verificationTokenRepository.findTopByPendingRegistrationIdOrderByCreatedAtDesc(19L))
+                .willReturn(Optional.of(token));
+        given(verificationTokenRepository.incrementAttempts(22L, 5)).willReturn(1);
+        given(verificationCodeHasher.hashPendingRegistration(19L, "123456")).willReturn("expected-hash");
+        given(verificationTokenRepository.markUsed(eq(22L), any(Instant.class))).willReturn(1);
+        given(roleRepository.findByRoleName("USER")).willReturn(Optional.of(role));
+        given(userRepository.saveAndFlush(any(User.class))).willAnswer(invocation -> invocation.getArgument(0));
 
-        assertThatThrownBy(() -> emailVerificationService.verifyEmail(request))
-                .isInstanceOf(BadRequestException.class);
+        emailVerificationService.verifyEmail(verificationRequest("user@example.com", "123456"));
 
-        verifyNoInteractions(userRepository, verificationTokenRepository, passwordEncoder);
+        ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
+        verify(userRepository).saveAndFlush(userCaptor.capture());
+        User createdUser = userCaptor.getValue();
+        assertThat(createdUser.getEmail()).isEqualTo("user@example.com");
+        assertThat(createdUser.getUsername()).isEqualTo("pending-user");
+        assertThat(createdUser.getPassword()).isEqualTo("registered-encoded-password");
+        assertThat(createdUser.isEmailVerified()).isTrue();
+        assertThat(createdUser.getRoles()).containsExactly(role);
+        verify(verificationTokenRepository).deleteByPendingRegistrationId(19L);
+        verify(pendingRegistrationRepository).delete(pending);
+    }
+
+    @Test
+    void verifyEmail_whenPendingRegistrationCodeDoesNotMatch_doesNotCreateUser() {
+        PendingRegistration pending = PendingRegistration.builder()
+                .id(19L)
+                .email("user@example.com")
+                .username("pending-user")
+                .passwordHash("registered-encoded-password")
+                .expiresAt(Instant.now().plusSeconds(3600))
+                .build();
+        VerificationToken token = VerificationToken.builder()
+                .id(22L)
+                .pendingRegistration(pending)
+                .tokenHash("expected-hash")
+                .expiresAt(Instant.now().plusSeconds(120))
+                .build();
+        given(pendingRegistrationRepository.findByEmailForUpdate("user@example.com"))
+                .willReturn(Optional.of(pending));
+        given(verificationTokenRepository.findTopByPendingRegistrationIdOrderByCreatedAtDesc(19L))
+                .willReturn(Optional.of(token));
+        given(verificationTokenRepository.incrementAttempts(22L, 5)).willReturn(1);
+        given(verificationCodeHasher.hashPendingRegistration(19L, "000000")).willReturn("wrong-hash");
+
+        assertThatThrownBy(() -> emailVerificationService.verifyEmail(
+                verificationRequest("user@example.com", "000000")))
+                .isInstanceOf(UnauthorizedAccessException.class);
+
+        verify(userRepository, never()).saveAndFlush(any(User.class));
+        verify(verificationTokenRepository, never()).markUsed(eq(22L), any(Instant.class));
+        verify(pendingRegistrationRepository, never()).delete(pending);
     }
 
     @Test
@@ -251,7 +312,7 @@ class EmailVerificationServiceImplTest {
                 .id(7L)
                 .email("user@example.com")
                 .username("test-user")
-                .password("attacker-encoded-password")
+                .password("registered-encoded-password")
                 .build();
     }
 
@@ -259,7 +320,6 @@ class EmailVerificationServiceImplTest {
         VerifyEmailRequest request = new VerifyEmailRequest();
         request.setEmail(email);
         request.setCode(code);
-        request.setPassword(VICTIM_PASSWORD);
         return request;
     }
 

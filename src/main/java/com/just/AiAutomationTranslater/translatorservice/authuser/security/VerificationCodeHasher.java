@@ -24,10 +24,18 @@ public class VerificationCodeHasher {
     }
 
     public String hash(long userId, String code) {
+        return hashValue(userId + ":" + code);
+    }
+
+    public String hashPendingRegistration(long pendingRegistrationId, String code) {
+        return hashValue("pending-registration:" + pendingRegistrationId + ":" + code);
+    }
+
+    private String hashValue(String value) {
         try {
             Mac mac = Mac.getInstance(ALGORITHM);
             mac.init(key);
-            byte[] digest = mac.doFinal((userId + ":" + code).getBytes(StandardCharsets.UTF_8));
+            byte[] digest = mac.doFinal(value.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest);
         } catch (java.security.GeneralSecurityException e) {
             throw new IllegalStateException("Unable to hash verification code", e);
