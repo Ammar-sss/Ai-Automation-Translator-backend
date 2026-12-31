@@ -4,7 +4,9 @@ import com.just.AiAutomationTranslater.translatorservice.authuser.dto.LoginRespo
 import com.just.AiAutomationTranslater.translatorservice.authuser.dto.UserDTO;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.RefreshToken;
 import com.just.AiAutomationTranslater.translatorservice.authuser.entity.User;
+import com.just.AiAutomationTranslater.translatorservice.authuser.entity.UserIdentity;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.RefreshTokenRepository;
+import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserIdentityRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.repository.UserRepository;
 import com.just.AiAutomationTranslater.translatorservice.authuser.service.RefreshTokenService;
 import com.just.AiAutomationTranslater.translatorservice.common.crypto.TokenHasher;
@@ -15,6 +17,7 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.NonNull;
 import org.modelmapper.ModelMapper;
 import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
@@ -34,6 +37,7 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
 
     private final RefreshTokenRepository refreshTokenRepository;
     private final UserRepository userRepository;
+    private final UserIdentityRepository userIdentityRepository;
     private final JwtService jwtService;
     private final ModelMapper modelMapper;
     private final MessageSource messageSource;
@@ -143,9 +147,29 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         response.setRefreshToken(refreshToken);
         response.setExpiresIn(jwtService.getAccessTokenExpirationSeconds());
         response.setRefreshExpiresIn(jwtService.getRefreshTokenExpirationSeconds());
-        response.setUser(modelMapper.map(user, UserDTO.class));
+        response.setUser(toUserDTO(user));
         response.setRoles(roles);
         return response;
+    }
+
+    private UserDTO toUserDTO(User user) {
+        return getUserDTO(user, modelMapper, userIdentityRepository);
+    }
+
+    @NonNull
+    static UserDTO getUserDTO(User user, ModelMapper modelMapper, UserIdentityRepository userIdentityRepository) {
+        UserDTO userDTO = modelMapper.map(user, UserDTO.class);
+        List<String> linkedProviders = userIdentityRepository.findAllByUser_Id(user.getId()).stream()
+                .map(UserIdentity::getIssuer)
+                .filter("""
+                        https://accounts.google.com"""::equals)
+                .map(_ -> "google")
+                .distinct()
+                .toList();
+        userDTO.setEmailVerified(user.isEmailVerified());
+        userDTO.setLinkedProviders(linkedProviders);
+        userDTO.setGoogleLinked(linkedProviders.contains("google"));
+        return userDTO;
     }
 
     private String message(String code) {
